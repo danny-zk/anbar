@@ -53,4 +53,246 @@ select{font:600 20px inherit;font-family:inherit;padding:6px 10px;border:2px sol
 </form>
 
 <div id="app" hidden>
-  <header><b>انبار</b><span><a href="#" id="xl" style="color:var(--brand);font-weight:600">دانلود اکسل</a> · <span id="who"></span> · <a href="#" id="out"
+  <header><b>انبار</b><span><a href="#" id="xl" style="color:var(--brand);font-weight:600">دانلود اکسل</a> · <span id="who"></span> · <a href="#" id="out" style="color:var(--mute)">خروج</a></span></header>
+  <nav id="tabs">
+    <button data-m="in" class="on">ورود به قفسه</button>
+    <button data-m="out">خروج از انبار</button>
+    <button data-m="find">جستجو</button>
+  </nav>
+
+  <div id="msg">بارکد را اسکن کنید</div>
+
+  <div class="panel">
+    <div id="ctx-in" class="ctx">قفسه فعلی: <select id="pick"></select><span>اول قفسه را انتخاب کنید (یا اسکن/تایپ کنید، مثل B3)، بعد بارکدها را پشت‌سرهم اسکن کنید.</span></div>
+    <div id="ctx-out" class="ctx" hidden>دلیل خروج:
+      <div class="seg"><button data-r="sale" class="on">فروش</button><button data-r="floor">انتقال به فروشگاه</button></div></div>
+    <button id="cam" type="button">باز کردن دوربین گوشی</button>
+    <div id="reader" hidden></div>
+    <div id="fastbox" hidden><video id="vid" playsinline muted></video><i></i></div>
+    <button id="photo" type="button">عکس گرفتن از بارکد (دقیق‌تر)</button>
+    <input id="file" type="file" accept="image/*" capture="environment" hidden>
+    <div id="tmp" style="position:absolute;left:-9999px;width:320px"></div>
+    <form id="f"><input id="s" autocomplete="off" inputmode="none" placeholder="اسکنر دستی یا تایپ..."></form>
+  </div>
+
+  <div class="panel"><h2>آخرین فعالیت‌ها (همه‌ی کاربران)</h2><div id="recent"></div></div>
+</div>
+</div>
+
+<script>
+// ===== تنظیمات: این دو مقدار را از Supabase > Project Settings > API بردارید =====
+const SUPABASE_URL = "https://rihsaoanupsmuxwgioww.supabase.co";
+const SUPABASE_KEY = "sb_publishable_O-NaAcZd-dVtKYQbOEOzfQ_KoB_PB2C";
+// ================================================================================
+const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const $ = id => document.getElementById(id);
+const SHELF_LIKE = /^[A-O][1-5]$/;
+const validShelf = s => /^[A-L][1-4]$/.test(s) || /^[M-O][1-5]$/.test(s);
+const LABEL = {in_stock:'موجود', sold:'فروخته شد', to_floor:'منتقل به فروشگاه'};
+let mode = 'in', reason = 'sale', shelf = '', force = '', email = '', sub = null, qr = null, busy = false, last = '', lastT = 0;
+
+function beep(ok){ try{ const a=new (window.AudioContext||webkitAudioContext)(), o=a.createOscillator(), g=a.createGain();
+  o.frequency.value=ok?880:220; o.type=ok?'sine':'square'; g.gain.value=.15; o.connect(g); g.connect(a.destination);
+  o.start(); o.stop(a.currentTime+(ok?.12:.5)); }catch(e){}
+  try{ navigator.vibrate(ok?60:[200,100,200]); }catch(e){} }
+function msg(kind, text){ const m=$('msg'); m.className=kind; m.textContent=text; beep(kind==='ok'); }
+function focusScan(){ if(!$('app').hidden && !qr && !fast) $('s').focus(); }
+
+async function scanIn(code){
+  const up = code.toUpperCase();
+  if (SHELF_LIKE.test(up)){
+    if (!validShelf(up)) return msg('err', `قفسه ${up} وجود ندارد`);
+    shelf = up; force = ''; $('pick').value = up; return msg('ok', `قفسه فعلی: ${up}`);
+  }
+  if (!shelf) return msg('err', 'اول قفسه را اسکن یا تایپ کنید (مثل B3)');
+  const { data:o } = await db.from('units').select('shelf').eq('model', code.slice(0,8)).eq('status','in_stock').neq('shelf', shelf).limit(1);
+  if (o && o.length && force !== code){
+    force = code;
+    return msg('err', `آدرس‌دهی اشتباه! این مدل در قفسه ${o[0].shelf} است. ثبت نشد. برای ثبت اجباری، همین بارکد را دوباره اسکن کنید.`);
+  }
+  force = '';
+  const { error } = await db.from('units').insert({ barcode: code, shelf });
+  error ? msg('err', 'خطا: ' + error.message) : msg('ok', `ثبت شد: ${code} ← قفسه ${shelf}`);
+}
+
+async function scanOut(code){
+  const { data } = await db.from('units').select('id,shelf').eq('barcode', code).eq('status','in_stock').order('created_at').limit(1);
+  if (!data || !data.length) return msg('err', 'این بارکد در انبار موجود نیست');
+  const status = reason === 'sale' ? 'sold' : 'to_floor';
+  const { data:u, error } = await db.from('units').update({ status, out_at: new Date().toISOString(), out_by: email })
+    .eq('id', data[0].id).eq('status','in_stock').select();
+  if (error || !u.length) return msg('err', 'ثبت نشد. دوباره اسکن کنید');
+  msg('ok', `از قفسه ${data[0].shelf} بردارید (${LABEL[status]})`);
+}
+
+async function scanFind(code){
+  const { data } = await db.from('units').select('barcode,shelf').eq('model', code.slice(0,8)).eq('status','in_stock');
+  if (!data || !data.length) return msg('err', 'این مدل در انبار موجود نیست');
+  const by = {};
+  data.forEach(r => { by[r.shelf] = by[r.shelf] || {m:0,b:0}; by[r.shelf].m++; if (r.barcode === code) by[r.shelf].b++; });
+  msg('ok', Object.entries(by).map(([s,c]) => `قفسه ${s}: ${c.b} از همین بارکد، ${c.m} از کل مدل`).join(' | '));
+}
+
+$('f').addEventListener('submit', async e => {
+  e.preventDefault();
+  const code = $('s').value.trim(); $('s').value = ''; if (!code) return;
+  await ({in:scanIn, out:scanOut, find:scanFind}[mode])(code);
+  focusScan();
+});
+
+$('tabs').onclick = e => { const b = e.target.closest('button'); if(!b) return;
+  mode = b.dataset.m; [...$('tabs').children].forEach(x => x.classList.toggle('on', x===b));
+  $('ctx-in').hidden = mode!=='in'; $('ctx-out').hidden = mode!=='out'; $('msg').className=''; $('msg').textContent='بارکد را اسکن کنید'; focusScan(); };
+$('ctx-out').onclick = e => { const b = e.target.closest('button'); if(!b) return; reason = b.dataset.r;
+  [...b.parentNode.children].forEach(x => x.classList.toggle('on', x===b)); focusScan(); };
+document.addEventListener('click', e => { if(!e.target.closest('a,select,#cam')) setTimeout(focusScan, 0); });
+
+async function loadRecent(){
+  const { data } = await db.from('units').select('barcode,shelf,status,updated_at,created_by,out_by').order('updated_at',{ascending:false}).limit(12);
+  $('recent').innerHTML = (data||[]).map(r => {
+    const t = new Date(r.updated_at).toLocaleTimeString('fa-IR',{hour:'2-digit',minute:'2-digit'});
+    const who = ((r.status==='in_stock'?r.created_by:r.out_by)||'').split('@')[0];
+    return `<div class="row"><span class="bc">${r.barcode}</span><span>${r.shelf} <span class="tag ${r.status}">${LABEL[r.status]}</span> <span style="color:var(--mute)">${who}</span></span><span style="color:var(--mute)">${t}</span></div>`;
+  }).join('') || '<span style="color:var(--mute)">هنوز چیزی ثبت نشده</span>';
+}
+
+// ===== دانلود اکسل =====
+async function fetchAll(){
+  let all = [], from = 0;
+  while (true){
+    const { data, error } = await db.from('units')
+      .select('barcode,model,shelf,status,created_at,created_by,out_at,out_by').order('id').range(from, from + 999);
+    if (error) throw error;
+    all = all.concat(data); if (data.length < 1000) break; from += 1000;
+  }
+  return all;
+}
+$('xl').onclick = async e => {
+  e.preventDefault();
+  $('msg').className = ''; $('msg').textContent = 'در حال آماده‌سازی فایل اکسل...';
+  try {
+    const rows = await fetchAll();
+    const fmt = t => t ? new Date(t).toLocaleString('fa-IR') : '';
+    const map = r => ({ 'بارکد': String(r.barcode), 'مدل': r.model, 'قفسه': r.shelf, 'وضعیت': LABEL[r.status],
+      'تاریخ ثبت': fmt(r.created_at), 'ثبت‌کننده': r.created_by || '', 'تاریخ خروج': fmt(r.out_at), 'خروج‌دهنده': r.out_by || '' });
+    const sheet = a => XLSX.utils.json_to_sheet(a.map(map));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, sheet(rows.filter(r => r.status === 'in_stock')), 'موجود');
+    XLSX.utils.book_append_sheet(wb, sheet(rows.filter(r => r.status !== 'in_stock')), 'خارج شده');
+    wb.Workbook = { Views: [{ RTL: true }] };
+    XLSX.writeFile(wb, 'anbar-' + new Date().toISOString().slice(0,10) + '.xlsx');
+    msg('ok', `فایل اکسل دانلود شد (${rows.length} ردیف)`);
+  } catch (err) { msg('err', 'دانلود نشد: ' + err.message); }
+};
+
+// ===== اسکن از روی عکس =====
+$('photo').onclick = () => $('file').click();
+$('file').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return; e.target.value = '';
+  $('msg').className = ''; $('msg').textContent = 'در حال خواندن عکس...';
+  try {
+    const F = Html5QrcodeSupportedFormats;
+    const h = new Html5Qrcode('tmp', { verbose:false, formatsToSupport:[F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.ITF, F.QR_CODE] });
+    const txt = await h.scanFile(f, false);
+    try { h.clear(); } catch (_) {}
+    await handle(txt);
+  } catch (err) { msg('err', 'بارکد از روی عکس خوانده نشد. بارکد را بزرگ‌تر، صاف و تیز عکس بگیرید یا شماره را تایپ کنید.'); }
+};
+
+// ===== انتخاب قفسه =====
+const ALL = []; for (const l of 'ABCDEFGHIJKLMNO') for (let n=1; n<=(/[MNO]/.test(l)?5:4); n++) ALL.push(l+n);
+$('pick').innerHTML = '<option value="">—</option>' + ALL.map(x => `<option>${x}</option>`).join('');
+$('pick').onchange = e => { shelf = e.target.value; force = ''; if (shelf) msg('ok', `قفسه فعلی: ${shelf}`); };
+
+// ===== دوربین گوشی =====
+const handle = txt => ({in:scanIn, out:scanOut, find:scanFind}[mode])(txt);
+let fast = false, stream = null, det = null;
+const FORMATS = ['ean_13','ean_8','upc_a','upc_e','code_128','code_39','itf','qr_code'];
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function loadDet(){
+  if (det) return det;
+  try {
+    const m = await import('https://cdn.jsdelivr.net/npm/barcode-detector@3/+esm');
+    const C = m.BarcodeDetector || m.default;
+    det = new C({ formats: FORMATS });
+  } catch (e) { det = null; }
+  return det;
+}
+async function stopAll(){
+  fast = false;
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  $('vid').srcObject = null; $('fastbox').hidden = true;
+  if (qr) { await qr.stop().catch(()=>{}); try { qr.clear(); } catch (_) {} qr = null; $('reader').hidden = true; }
+  $('cam').textContent = 'باز کردن دوربین گوشی';
+}
+async function startFast(){
+  const d = await loadDet(); if (!d) return false;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio:false,
+      video:{ facingMode:'environment', width:{ ideal:1920 }, height:{ ideal:1080 } } });
+    const v = $('vid'); v.srcObject = stream; await v.play();
+    try { await stream.getVideoTracks()[0].applyConstraints({ advanced:[{ focusMode:'continuous' }] }); } catch (_) {}
+    await d.detect(v);
+  } catch (e) {
+    if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+    return false;
+  }
+  $('fastbox').hidden = false; fast = true;
+  (async () => {
+    const v = $('vid');
+    while (fast) {
+      try {
+        if (v.readyState >= 2 && !busy) {
+          const r = await d.detect(v);
+          if (r.length) {
+            const txt = r[0].rawValue, now = Date.now();
+            if (!(txt === last && now - lastT < 2500)) {
+              busy = true; last = txt; lastT = now;
+              try { await handle(txt); } finally { busy = false; }
+            }
+          }
+        }
+      } catch (_) {}
+      await sleep(60);
+    }
+  })();
+  return true;
+}
+async function startLegacy(){
+  const F = Html5QrcodeSupportedFormats;
+  qr = new Html5Qrcode('reader', { verbose:false, experimentalFeatures:{ useBarCodeDetectorIfSupported:true },
+    formatsToSupport:[F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.ITF, F.QR_CODE] });
+  $('reader').hidden = false;
+  try {
+    await qr.start({ facingMode:'environment' }, { fps:15,
+      qrbox: (w, h) => ({ width: Math.floor(w * 0.92), height: Math.floor(Math.min(h * 0.6, w * 0.5)) }),
+      videoConstraints: { facingMode:'environment', width:{ ideal:1920 }, height:{ ideal:1080 } } }, async txt => {
+      const now = Date.now();
+      if (busy || (txt === last && now - lastT < 2500)) return;
+      busy = true; last = txt; lastT = now;
+      try { await handle(txt); } finally { busy = false; }
+    });
+  } catch (e) { await stopAll(); msg('err', 'دوربین باز نشد. اجازه‌ی دوربین را در مرورگر بدهید.'); }
+}
+$('cam').onclick = async () => {
+  if (qr || fast) return stopAll();
+  $('cam').textContent = 'بستن دوربین';
+  $('msg').className = ''; $('msg').textContent = 'در حال آماده‌سازی دوربین...';
+  if (await startFast()) { $('msg').textContent = 'بارکد را وسط تصویر، صاف و از فاصله‌ی ۱۵ تا ۲۵ سانتی‌متر نگه دارید'; }
+  else { $('msg').textContent = 'بارکد را داخل کادر و از فاصله‌ی ۱۵ تا ۲۵ سانتی‌متر نگه دارید'; await startLegacy(); }
+};
+
+function startApp(session){
+  email = session.user.email; $('who').textContent = email.split('@')[0];
+  $('login').hidden = true; $('app').hidden = false; loadRecent(); focusScan();
+  if (!sub) sub = db.channel('units').on('postgres_changes', {event:'*', schema:'public', table:'units'}, loadRecent).subscribe();
+}
+$('login').addEventListener('submit', async e => { e.preventDefault();
+  const { data, error } = await db.auth.signInWithPassword({ email:$('em').value, password:$('pw').value });
+  if (error) $('lerr').textContent = 'ایمیل یا رمز اشتباه است'; else startApp(data.session); });
+$('out').onclick = async e => { e.preventDefault(); await db.auth.signOut(); location.reload(); };
+db.auth.getSession().then(({data}) => data.session ? startApp(data.session) : ($('login').hidden = false));
+</script>
+</body>
+</html>
