@@ -3,41 +3,44 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#000000">
 <title>انبارداری</title>
 <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;600;800&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <style>
-:root{--bg:#f2f4f3;--ink:#1b2a2f;--mute:#5f6f73;--line:#d5dcdb;--card:#fff;--brand:#0e5e6f;--ok:#1b7f4b;--err:#c62f3b;--warn:#b26a00}
+:root{color-scheme:dark;--bg:#000;--ink:#f1f1f1;--mute:#a3a3a3;--line:#5a1218;--card:#0e0e0e;--brand:#e5252f;--ok:#1b8a50;--err:#d92b2b;--warn:#f0a030;--chip:#222}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font-family:Vazirmatn,Tahoma,sans-serif;line-height:1.6}
 .wrap{max-width:760px;margin:0 auto;padding:12px}
-header{display:flex;justify-content:space-between;align-items:center;padding:6px 2px 10px;font-size:14px;color:var(--mute)}
+header{display:flex;justify-content:space-between;align-items:center;padding:6px 2px 10px;margin-bottom:10px;border-bottom:2px solid var(--brand);font-size:14px;color:var(--mute)}
 header b{color:var(--ink);font-size:18px}
-nav{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:10px}
-nav button{padding:12px 4px;border:2px solid var(--line);background:var(--card);border-radius:8px;font:600 16px inherit;font-family:inherit;color:var(--ink);cursor:pointer}
+nav{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:10px}
+nav button{padding:12px 2px;border:2px solid var(--line);background:var(--card);border-radius:8px;font:600 14px inherit;font-family:inherit;color:var(--ink);cursor:pointer}
 nav button.on{background:var(--brand);border-color:var(--brand);color:#fff}
-.panel{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:10px}
+.panel{background:var(--card);border:1px solid var(--brand);border-radius:10px;padding:14px;margin-bottom:10px}
 .ctx{display:flex;gap:10px;align-items:center;font-size:15px;color:var(--mute);flex-wrap:wrap}
 .ctx strong{font-size:34px;color:var(--brand);line-height:1}
-.seg{display:flex;gap:6px}.seg button{padding:8px 14px;border:2px solid var(--line);background:#fff;border-radius:8px;font-family:inherit;font-size:15px;cursor:pointer}
-.seg button.on{border-color:var(--warn);background:#fff4e0;font-weight:600}
-input{width:100%;font:600 22px inherit;font-family:inherit;padding:14px;border:2px solid var(--brand);border-radius:8px;direction:ltr;text-align:center;margin-top:10px}
-input:focus{outline:3px solid #8cc7d1}
-#msg{min-height:92px;border-radius:10px;padding:16px;font-size:22px;font-weight:800;display:flex;align-items:center;margin-bottom:10px;background:#e4e9e8;color:var(--mute)}
-#msg.ok{background:var(--ok);color:#fff}#msg.err{background:var(--err);color:#fff}
-.row{display:grid;grid-template-columns:auto 1fr auto;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
+.seg{display:flex;gap:6px}.seg button{padding:8px 14px;border:2px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;font-family:inherit;font-size:15px;cursor:pointer}
+.seg button.on{border-color:var(--warn);background:#33260a;font-weight:600}
+input{width:100%;font:600 22px inherit;font-family:inherit;padding:14px;background:#050505;color:var(--ink);border:2px solid var(--brand);border-radius:8px;direction:ltr;text-align:center;margin-top:10px}
+input:focus{outline:3px solid rgba(229,37,47,.45)}
+#msg{min-height:92px;border-radius:10px;padding:16px;font-size:22px;font-weight:800;display:flex;align-items:center;margin-bottom:10px;background:#1a1a1a;color:var(--mute);border:1px solid var(--line)}
+#msg.ok{background:var(--ok);color:#fff;border-color:var(--ok)}#msg.err{background:var(--err);color:#fff;border-color:#ff9a9a}
+.row{display:grid;grid-template-columns:auto 1fr auto auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
 .row:last-child{border:0}.row .bc{direction:ltr;text-align:right;font-variant-numeric:tabular-nums}
-.tag{font-size:12px;padding:1px 8px;border-radius:99px;background:#e4e9e8}.tag.sold{background:#fde3e5}.tag.to_floor{background:#fff4e0}
+.tag{font-size:12px;padding:1px 8px;border-radius:99px;background:var(--chip)}.tag.sold{background:#4a1519}.tag.to_floor{background:#33260a}
+.del{background:none;border:0;color:var(--brand);cursor:pointer;padding:4px 6px;line-height:0}.del svg{width:20px;height:20px}
+#delall{width:100%;margin-top:10px;padding:12px;border:2px solid var(--brand);background:var(--card);color:var(--brand);border-radius:8px;font:600 16px inherit;font-family:inherit;cursor:pointer}
 h2{font-size:15px;margin:0 0 6px;color:var(--mute);font-weight:600}
 #login{max-width:340px;margin:12vh auto}
 #login input{direction:ltr;font-size:17px;margin-top:8px}
 #login button{width:100%;margin-top:10px;padding:12px;background:var(--brand);color:#fff;border:0;border-radius:8px;font:600 17px inherit;font-family:inherit}
-#fastbox{position:relative;margin-top:10px;border-radius:8px;overflow:hidden;background:#000}#fastbox video{width:100%;display:block}#fastbox i{position:absolute;left:6%;right:6%;top:50%;height:2px;background:rgba(255,60,60,.85)}
+#fastbox{position:relative;margin-top:10px;border-radius:8px;overflow:hidden;background:#000}#fastbox video{width:100%;display:block}#fastbox i{position:absolute;left:6%;right:6%;top:50%;height:2px;background:rgba(255,60,60,.9)}
 #reader{width:100%;margin-top:10px;border-radius:8px;overflow:hidden}
-#cam,#photo{width:100%;margin-top:10px;padding:12px;border:2px solid var(--brand);background:#fff;color:var(--brand);border-radius:8px;font:600 16px inherit;font-family:inherit;cursor:pointer}
-select{font:600 20px inherit;font-family:inherit;padding:6px 10px;border:2px solid var(--line);border-radius:8px;direction:ltr;background:#fff}
+#cam,#photo{width:100%;margin-top:10px;padding:12px;border:2px solid var(--brand);background:var(--card);color:var(--ink);border-radius:8px;font:600 16px inherit;font-family:inherit;cursor:pointer}
+select{font:600 20px inherit;font-family:inherit;padding:6px 10px;border:2px solid var(--brand);border-radius:8px;direction:ltr;background:#050505;color:var(--ink)}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -58,6 +61,7 @@ select{font:600 20px inherit;font-family:inherit;padding:6px 10px;border:2px sol
     <button data-m="in" class="on">ورود به قفسه</button>
     <button data-m="out">خروج از انبار</button>
     <button data-m="find">جستجو</button>
+    <button data-m="del">حذف</button>
   </nav>
 
   <div id="msg">بارکد را اسکن کنید</div>
@@ -72,7 +76,8 @@ select{font:600 20px inherit;font-family:inherit;padding:6px 10px;border:2px sol
     <button id="photo" type="button">عکس گرفتن از بارکد (دقیق‌تر)</button>
     <input id="file" type="file" accept="image/*" capture="environment" hidden>
     <div id="tmp" style="position:absolute;left:-9999px;width:320px"></div>
-    <form id="f"><input id="s" autocomplete="off" inputmode="none" placeholder="اسکنر دستی یا تایپ..."></form>
+    <div id="delbox" hidden><div id="dellist"></div><button id="delall" type="button" hidden>حذف همه‌ی ردیف‌های این بارکد</button></div>
+    <form id="f"><input id="s" autocomplete="off" autocapitalize="characters" placeholder="اسکنر دستی یا تایپ..."></form>
   </div>
 
   <div class="panel"><h2>آخرین فعالیت‌ها (همه‌ی کاربران)</h2><div id="recent"></div></div>
@@ -96,7 +101,8 @@ function beep(ok){ try{ const a=new (window.AudioContext||webkitAudioContext)(),
   o.start(); o.stop(a.currentTime+(ok?.12:.5)); }catch(e){}
   try{ navigator.vibrate(ok?60:[200,100,200]); }catch(e){} }
 function msg(kind, text){ const m=$('msg'); m.className=kind; m.textContent=text; beep(kind==='ok'); }
-function focusScan(){ if(!$('app').hidden && !qr && !fast) $('s').focus(); }
+const TOUCH = matchMedia('(pointer:coarse)').matches;   // گوشی: خودکار فوکوس نمی‌کنیم تا کیبورد مزاحم نشود
+function focusScan(){ if(!TOUCH && !$('app').hidden && !qr && !fast) $('s').focus(); }
 
 async function scanIn(code){
   const up = code.toUpperCase();
@@ -136,23 +142,56 @@ async function scanFind(code){
 $('f').addEventListener('submit', async e => {
   e.preventDefault();
   const code = $('s').value.trim(); $('s').value = ''; if (!code) return;
-  await ({in:scanIn, out:scanOut, find:scanFind}[mode])(code);
-  focusScan();
+  await ({in:scanIn, out:scanOut, find:scanFind, del:scanDel}[mode])(code);
+  if (!qr && !fast) $('s').focus();
 });
 
 $('tabs').onclick = e => { const b = e.target.closest('button'); if(!b) return;
   mode = b.dataset.m; [...$('tabs').children].forEach(x => x.classList.toggle('on', x===b));
-  $('ctx-in').hidden = mode!=='in'; $('ctx-out').hidden = mode!=='out'; $('msg').className=''; $('msg').textContent='بارکد را اسکن کنید'; focusScan(); };
+  $('ctx-in').hidden = mode!=='in'; $('ctx-out').hidden = mode!=='out'; $('delbox').hidden = mode!=='del'; $('dellist').innerHTML = ''; $('delall').hidden = true; delBarcode = ''; $('msg').className=''; $('msg').textContent='بارکد را اسکن کنید'; focusScan(); };
 $('ctx-out').onclick = e => { const b = e.target.closest('button'); if(!b) return; reason = b.dataset.r;
   [...b.parentNode.children].forEach(x => x.classList.toggle('on', x===b)); focusScan(); };
 document.addEventListener('click', e => { if(!e.target.closest('a,select,#cam')) setTimeout(focusScan, 0); });
 
+const TRASH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v7M14 10v7"/></svg>';
+let delBarcode = '';
+
+async function delRows(query, question){
+  if (!confirm(question)) return false;
+  const { data, error } = await query.select('id');
+  if (error) { msg('err', 'خطا: ' + error.message); return false; }
+  if (!data || !data.length) { msg('err', 'حذف نشد. اجازه‌ی حذف در Supabase داده نشده: کد SQL حذف را اجرا کنید.'); return false; }
+  msg('ok', `${data.length} ردیف برای همیشه حذف شد`); return true;
+}
+async function showDel(code){
+  const { data, error } = await db.from('units').select('id,shelf,status,created_at').eq('barcode', code).order('created_at', {ascending:false}).limit(50);
+  if (error) { msg('err', 'خطا: ' + error.message); return 0; }
+  delBarcode = data.length ? code : '';
+  $('dellist').innerHTML = data.map(r => {
+    const t = new Date(r.created_at).toLocaleDateString('fa-IR');
+    return `<div class="row"><span class="bc">${code}</span><span>${r.shelf} <span class="tag ${r.status}">${LABEL[r.status]}</span></span><span style="color:var(--mute)">${t}</span><button class="del" data-id="${r.id}" aria-label="حذف">${TRASH}</button></div>`;
+  }).join('');
+  $('delall').hidden = data.length < 2;
+  $('delall').textContent = `حذف همه‌ی ${data.length} ردیف این بارکد`;
+  return data.length;
+}
+async function scanDel(code){
+  const n = await showDel(code);
+  n ? msg('ok', `${n} ردیف برای این بارکد هست. برای حذف دائمی روی آیکون سطل بزنید`) : msg('err', 'این بارکد ثبت نشده است');
+}
+$('dellist').onclick = async e => { const b = e.target.closest('.del'); if (!b) return;
+  if (await delRows(db.from('units').delete().eq('id', b.dataset.id), 'این ردیف برای همیشه حذف شود؟')) { await showDel(delBarcode); loadRecent(); } };
+$('delall').onclick = async () => { if (!delBarcode) return;
+  if (await delRows(db.from('units').delete().eq('barcode', delBarcode), `همه‌ی ردیف‌های بارکد ${delBarcode} برای همیشه حذف شوند؟`)) { await showDel(delBarcode); loadRecent(); } };
+$('recent').onclick = async e => { const b = e.target.closest('.del'); if (!b) return;
+  if (await delRows(db.from('units').delete().eq('id', b.dataset.id), 'این ردیف برای همیشه حذف شود؟')) loadRecent(); };
+
 async function loadRecent(){
-  const { data } = await db.from('units').select('barcode,shelf,status,updated_at,created_by,out_by').order('updated_at',{ascending:false}).limit(12);
+  const { data } = await db.from('units').select('id,barcode,shelf,status,updated_at,created_by,out_by').order('updated_at',{ascending:false}).limit(12);
   $('recent').innerHTML = (data||[]).map(r => {
     const t = new Date(r.updated_at).toLocaleTimeString('fa-IR',{hour:'2-digit',minute:'2-digit'});
     const who = ((r.status==='in_stock'?r.created_by:r.out_by)||'').split('@')[0];
-    return `<div class="row"><span class="bc">${r.barcode}</span><span>${r.shelf} <span class="tag ${r.status}">${LABEL[r.status]}</span> <span style="color:var(--mute)">${who}</span></span><span style="color:var(--mute)">${t}</span></div>`;
+    return `<div class="row"><span class="bc">${r.barcode}</span><span>${r.shelf} <span class="tag ${r.status}">${LABEL[r.status]}</span> <span style="color:var(--mute)">${who}</span></span><span style="color:var(--mute)">${t}</span><button class="del" data-id="${r.id}" aria-label="حذف">${TRASH}</button></div>`;
   }).join('') || '<span style="color:var(--mute)">هنوز چیزی ثبت نشده</span>';
 }
 
@@ -205,7 +244,7 @@ $('pick').innerHTML = '<option value="">—</option>' + ALL.map(x => `<option>${
 $('pick').onchange = e => { shelf = e.target.value; force = ''; if (shelf) msg('ok', `قفسه فعلی: ${shelf}`); };
 
 // ===== دوربین گوشی =====
-const handle = txt => ({in:scanIn, out:scanOut, find:scanFind}[mode])(txt);
+const handle = txt => ({in:scanIn, out:scanOut, find:scanFind, del:scanDel}[mode])(txt);
 let fast = false, stream = null, det = null;
 const FORMATS = ['ean_13','ean_8','upc_a','upc_e','code_128','code_39','itf','qr_code'];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -233,7 +272,7 @@ async function startFast(){
       video:{ facingMode:'environment', width:{ ideal:1920 }, height:{ ideal:1080 } } });
     const v = $('vid'); v.srcObject = stream; await v.play();
     try { await stream.getVideoTracks()[0].applyConstraints({ advanced:[{ focusMode:'continuous' }] }); } catch (_) {}
-    await d.detect(v);
+    await d.detect(v);                      // آزمایش اولیه: اگر موتور اسکن بالا نیاید، به روش قدیمی برمی‌گردیم
   } catch (e) {
     if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
     return false;
