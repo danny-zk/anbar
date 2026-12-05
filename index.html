@@ -16,7 +16,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font-family:Vazirmatn,Tahoma
 .wrap{max-width:760px;margin:0 auto;padding:12px}
 header{display:flex;justify-content:space-between;align-items:center;padding:6px 2px 10px;margin-bottom:10px;border-bottom:2px solid var(--brand);font-size:14px;color:var(--mute)}
 header b{color:var(--ink);font-size:18px}
-nav{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:10px}
+nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(78px,1fr));gap:6px;margin-bottom:10px}
 nav button{padding:12px 2px;border:2px solid var(--line);background:var(--card);border-radius:8px;font:600 14px inherit;font-family:inherit;color:var(--ink);cursor:pointer}
 nav button.on{background:var(--brand);border-color:var(--brand);color:#fff}
 .panel{background:var(--card);border:1px solid var(--brand);border-radius:10px;padding:14px;margin-bottom:10px}
@@ -41,6 +41,9 @@ h2{font-size:15px;margin:0 0 6px;color:var(--mute);font-weight:600}
 #reader{width:100%;margin-top:10px;border-radius:8px;overflow:hidden}
 #cam,#photo{width:100%;margin-top:10px;padding:12px;border:2px solid var(--brand);background:var(--card);color:var(--ink);border-radius:8px;font:600 16px inherit;font-family:inherit;cursor:pointer}
 select{font:600 20px inherit;font-family:inherit;padding:6px 10px;border:2px solid var(--brand);border-radius:8px;direction:ltr;background:#050505;color:var(--ink)}
+details{border-bottom:1px solid var(--line);padding:8px 0}summary{cursor:pointer;font-size:16px}
+.row2{display:flex;justify-content:space-between;gap:10px;padding:6px 8px;font-size:14px;border-top:1px dashed var(--line)}.row2 .bc{direction:ltr}
+.cnt{color:var(--brand);font-weight:600}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -61,12 +64,13 @@ select{font:600 20px inherit;font-family:inherit;padding:6px 10px;border:2px sol
     <button data-m="in" class="on">ورود به قفسه</button>
     <button data-m="out">خروج از انبار</button>
     <button data-m="find">جستجو</button>
+    <button data-m="shelves">قفسه‌ها</button>
     <button data-m="del">حذف</button>
   </nav>
 
   <div id="msg">بارکد را اسکن کنید</div>
 
-  <div class="panel">
+  <div class="panel" id="scanpanel">
     <div id="ctx-in" class="ctx">قفسه فعلی: <select id="pick"></select><span>اول قفسه را انتخاب کنید (یا اسکن/تایپ کنید، مثل B3)، بعد بارکدها را پشت‌سرهم اسکن کنید.</span></div>
     <div id="ctx-out" class="ctx" hidden>دلیل خروج:
       <div class="seg"><button data-r="sale" class="on">فروش</button><button data-r="floor">انتقال به فروشگاه</button></div></div>
@@ -79,6 +83,8 @@ select{font:600 20px inherit;font-family:inherit;padding:6px 10px;border:2px sol
     <div id="delbox" hidden><div id="dellist"></div><button id="delall" type="button" hidden>حذف همه‌ی ردیف‌های این بارکد</button></div>
     <form id="f"><input id="s" autocomplete="off" autocapitalize="characters" placeholder="اسکنر دستی یا تایپ..."></form>
   </div>
+
+  <div class="panel" id="shelfbox" hidden></div>
 
   <div class="panel"><h2>آخرین فعالیت‌ها (همه‌ی کاربران)</h2><div id="recent"></div></div>
 </div>
@@ -93,6 +99,11 @@ const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const $ = id => document.getElementById(id);
 const SHELF_LIKE = /^[A-O][1-5]$/;
 const validShelf = s => /^[A-L][1-4]$/.test(s) || /^[M-O][1-5]$/.test(s);
+// ===== فقط بارکد کالا پذیرفته می‌شود (برای تغییر قانون این سه مقدار را عوض کنید) =====
+const ITEM_MIN = 12, ITEM_MAX = 14, BLOCK_PREFIXES = [];
+const isItem = c => /^\d+$/.test(c) && c.length >= ITEM_MIN && c.length <= ITEM_MAX && !BLOCK_PREFIXES.some(p => c.startsWith(p));
+const okForMode = c => (mode === 'in' && SHELF_LIKE.test(c.toUpperCase())) || (mode === 'find' ? /^\d{8,14}$/.test(c) : isItem(c));
+const BAD = 'این بارکد کالا نیست و ثبت نشد (فقط بارکد عددی ۱۲ تا ۱۴ رقمی کالا پذیرفته می‌شود)';
 const LABEL = {in_stock:'موجود', sold:'فروخته شد', to_floor:'منتقل به فروشگاه'};
 let mode = 'in', reason = 'sale', shelf = '', force = '', email = '', sub = null, qr = null, busy = false, last = '', lastT = 0;
 
@@ -142,13 +153,14 @@ async function scanFind(code){
 $('f').addEventListener('submit', async e => {
   e.preventDefault();
   const code = $('s').value.trim(); $('s').value = ''; if (!code) return;
+  if (!okForMode(code)) { msg('err', BAD); return; }
   await ({in:scanIn, out:scanOut, find:scanFind, del:scanDel}[mode])(code);
   if (!qr && !fast) $('s').focus();
 });
 
 $('tabs').onclick = e => { const b = e.target.closest('button'); if(!b) return;
   mode = b.dataset.m; [...$('tabs').children].forEach(x => x.classList.toggle('on', x===b));
-  $('ctx-in').hidden = mode!=='in'; $('ctx-out').hidden = mode!=='out'; $('delbox').hidden = mode!=='del'; $('dellist').innerHTML = ''; $('delall').hidden = true; delBarcode = ''; $('msg').className=''; $('msg').textContent='بارکد را اسکن کنید'; focusScan(); };
+  $('ctx-in').hidden = mode!=='in'; $('ctx-out').hidden = mode!=='out'; $('delbox').hidden = mode!=='del'; $('scanpanel').hidden = mode==='shelves'; $('shelfbox').hidden = mode!=='shelves'; if (mode==='shelves') loadShelves(); $('dellist').innerHTML = ''; $('delall').hidden = true; delBarcode = ''; $('msg').className=''; $('msg').textContent='بارکد را اسکن کنید'; focusScan(); };
 $('ctx-out').onclick = e => { const b = e.target.closest('button'); if(!b) return; reason = b.dataset.r;
   [...b.parentNode.children].forEach(x => x.classList.toggle('on', x===b)); focusScan(); };
 document.addEventListener('click', e => { if(!e.target.closest('a,select,#cam')) setTimeout(focusScan, 0); });
@@ -195,6 +207,30 @@ async function loadRecent(){
   }).join('') || '<span style="color:var(--mute)">هنوز چیزی ثبت نشده</span>';
 }
 
+// ===== موجودی هر قفسه =====
+async function stockAll(){
+  let all = [], from = 0;
+  while (true){
+    const { data, error } = await db.from('units').select('barcode,shelf').eq('status','in_stock').order('id').range(from, from + 999);
+    if (error) throw error;
+    all = all.concat(data); if (data.length < 1000) break; from += 1000;
+  }
+  return all;
+}
+async function loadShelves(){
+  const box = $('shelfbox'); box.innerHTML = '<span style="color:var(--mute)">در حال بارگذاری...</span>';
+  try {
+    const rows = await stockAll(), by = {};
+    rows.forEach(r => { by[r.shelf] = by[r.shelf] || {}; by[r.shelf][r.barcode] = (by[r.shelf][r.barcode] || 0) + 1; });
+    const keys = Object.keys(by).sort((a, b) => ALL.indexOf(a) - ALL.indexOf(b));
+    box.innerHTML = `<h2>موجودی هر قفسه — جمع کل: ${rows.length} عدد</h2>` + (keys.map(k => {
+      const items = Object.entries(by[k]).sort(), total = items.reduce((n, [, c]) => n + c, 0);
+      return `<details><summary><b>${k}</b> <span class="cnt">${total} عدد</span> · ${items.length} نوع</summary>` +
+        items.map(([b, c]) => `<div class="row2"><span class="bc">${b}</span><span class="cnt">${c} عدد</span></div>`).join('') + `</details>`;
+    }).join('') || '<span style="color:var(--mute)">انبار خالی است</span>');
+  } catch (e) { box.textContent = 'خطا: ' + e.message; }
+}
+
 // ===== دانلود اکسل =====
 async function fetchAll(){
   let all = [], from = 0;
@@ -218,6 +254,12 @@ $('xl').onclick = async e => {
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, sheet(rows.filter(r => r.status === 'in_stock')), 'موجود');
     XLSX.utils.book_append_sheet(wb, sheet(rows.filter(r => r.status !== 'in_stock')), 'خارج شده');
+    const agg = {};
+    rows.filter(r => r.status === 'in_stock').forEach(r => { const k = r.shelf + '|' + r.barcode;
+      agg[k] = agg[k] || { shelf:r.shelf, b:String(r.barcode), m:r.model, n:0 }; agg[k].n++; });
+    const list = Object.values(agg).sort((a, b) => ALL.indexOf(a.shelf) - ALL.indexOf(b.shelf) || a.b.localeCompare(b.b))
+      .map(x => ({ 'قفسه':x.shelf, 'بارکد':x.b, 'مدل':x.m, 'تعداد':x.n }));
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(list), 'موجودی هر قفسه');
     wb.Workbook = { Views: [{ RTL: true }] };
     XLSX.writeFile(wb, 'anbar-' + new Date().toISOString().slice(0,10) + '.xlsx');
     msg('ok', `فایل اکسل دانلود شد (${rows.length} ردیف)`);
@@ -231,9 +273,10 @@ $('file').onchange = async e => {
   $('msg').className = ''; $('msg').textContent = 'در حال خواندن عکس...';
   try {
     const F = Html5QrcodeSupportedFormats;
-    const h = new Html5Qrcode('tmp', { verbose:false, formatsToSupport:[F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.ITF, F.QR_CODE] });
+    const h = new Html5Qrcode('tmp', { verbose:false, formatsToSupport:[F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.ITF] });
     const txt = await h.scanFile(f, false);
     try { h.clear(); } catch (_) {}
+    if (!okForMode(txt)) return msg('err', BAD);
     await handle(txt);
   } catch (err) { msg('err', 'بارکد از روی عکس خوانده نشد. بارکد را بزرگ‌تر، صاف و تیز عکس بگیرید یا شماره را تایپ کنید.'); }
 };
@@ -246,7 +289,7 @@ $('pick').onchange = e => { shelf = e.target.value; force = ''; if (shelf) msg('
 // ===== دوربین گوشی =====
 const handle = txt => ({in:scanIn, out:scanOut, find:scanFind, del:scanDel}[mode])(txt);
 let fast = false, stream = null, det = null;
-const FORMATS = ['ean_13','ean_8','upc_a','upc_e','code_128','code_39','itf','qr_code'];
+const FORMATS = ['ean_13','ean_8','upc_a','upc_e','code_128','code_39','itf'];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 async function loadDet(){
@@ -284,8 +327,8 @@ async function startFast(){
       try {
         if (v.readyState >= 2 && !busy) {
           const r = await d.detect(v);
-          if (r.length) {
-            const txt = r[0].rawValue, now = Date.now();
+          const txt = r.map(x => x.rawValue).find(okForMode), now = Date.now();
+          if (txt) {
             if (!(txt === last && now - lastT < 2500)) {
               busy = true; last = txt; lastT = now;
               try { await handle(txt); } finally { busy = false; }
@@ -301,13 +344,14 @@ async function startFast(){
 async function startLegacy(){
   const F = Html5QrcodeSupportedFormats;
   qr = new Html5Qrcode('reader', { verbose:false, experimentalFeatures:{ useBarCodeDetectorIfSupported:true },
-    formatsToSupport:[F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.ITF, F.QR_CODE] });
+    formatsToSupport:[F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.ITF] });
   $('reader').hidden = false;
   try {
     await qr.start({ facingMode:'environment' }, { fps:15,
       qrbox: (w, h) => ({ width: Math.floor(w * 0.92), height: Math.floor(Math.min(h * 0.6, w * 0.5)) }),
       videoConstraints: { facingMode:'environment', width:{ ideal:1920 }, height:{ ideal:1080 } } }, async txt => {
       const now = Date.now();
+      if (!okForMode(txt)) return;
       if (busy || (txt === last && now - lastT < 2500)) return;
       busy = true; last = txt; lastT = now;
       try { await handle(txt); } finally { busy = false; }
@@ -325,7 +369,7 @@ $('cam').onclick = async () => {
 function startApp(session){
   email = session.user.email; $('who').textContent = email.split('@')[0];
   $('login').hidden = true; $('app').hidden = false; loadRecent(); focusScan();
-  if (!sub) sub = db.channel('units').on('postgres_changes', {event:'*', schema:'public', table:'units'}, loadRecent).subscribe();
+  if (!sub) sub = db.channel('units').on('postgres_changes', {event:'*', schema:'public', table:'units'}, () => { loadRecent(); if (mode === 'shelves') loadShelves(); }).subscribe();
 }
 $('login').addEventListener('submit', async e => { e.preventDefault();
   const { data, error } = await db.auth.signInWithPassword({ email:$('em').value, password:$('pw').value });
