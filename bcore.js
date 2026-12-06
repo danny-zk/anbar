@@ -18,12 +18,20 @@ const saveS = () => { try { localStorage.setItem('anbar_s', JSON.stringify(S)); 
 
 
 // ===== قوانین بارکد و قفسه =====
-const SHELF_LIKE = /^[A-O][1-5]$/;
-const validShelf = s => /^[A-L][1-4]$/.test(s) || /^[M-O][1-5]$/.test(s);
+// قفسه‌ها از دیتابیس هر شعبه می‌آیند (setShelves)؛ تا آن موقع قفسه‌های پیش‌فرض A1 تا O5
+const SHELVES = new Set(), SHGRP = {}, ALL = [];
+function setShelves(list){
+  SHELVES.clear(); ALL.length = 0; Object.keys(SHGRP).forEach(k => delete SHGRP[k]);
+  list.forEach(x => { const n = String(x.name).toUpperCase(); SHELVES.add(n); ALL.push(n); SHGRP[n] = x.grp || n[0]; });
+  const pk = $('pick'); if (pk) pk.innerHTML = '<option value="">—</option>' + ALL.map(n => `<option>${esc(n)}</option>`).join('');
+}
+const SHELF_LIKE = { test: s => SHELVES.has(String(s).toUpperCase()) };
+const validShelf = s => SHELVES.has(String(s).toUpperCase());
 const ITEM_MIN = 12, ITEM_MAX = 14, BLOCK_PREFIXES = [];   // برای تغییر قانون بارکد کالا این سه مقدار را عوض کنید
 const isItem = c => /^\d+$/.test(c) && c.length >= ITEM_MIN && c.length <= ITEM_MAX && !BLOCK_PREFIXES.some(p => c.startsWith(p));
 const okForMode = c => ((mode === 'in' || mode === 'count') && SHELF_LIKE.test(c.toUpperCase())) || (mode === 'find' ? /^\d{8,14}$/.test(c) : isItem(c));
-const ALL = []; for (const l of 'ABCDEFGHIJKLMNO') for (let n = 1; n <= (/[MNO]/.test(l) ? 5 : 4); n++) ALL.push(l + n);
+const DEF = []; for (const l of 'ABCDEFGHIJKLMNO') for (let n = 1; n <= (/[MNO]/.test(l) ? 5 : 4); n++) DEF.push({ name:l + n, grp:l });
+setShelves(DEF);
 
 let mode = 'in', reason = 'sale', shelf = '', force = '', email = '', sub = null, qr = null, busy = false, last = '', lastT = 0;
 let names = {};
@@ -212,9 +220,9 @@ async function loadShelves(){
     const tot = s => Object.values(shelfData[s] || {}).reduce((n, c) => n + c, 0);
     const max = Math.max(1, ...ALL.map(tot));
     box.innerHTML = `<h2>${t('mapTitle', { n:rows.length })}</h2><div id="map">` +
-      [...'ABCDEFGHIJKLMNO'].map(l => `<div class="mrow"><b>${l}</b>` + ALL.filter(x => x[0] === l).map((x, i) => { const n = tot(x);
-        return `<button class="cell ${n ? 'has' : ''}" data-s="${x}" style="--a:${n / max};animation-delay:${i * 40}ms"><i>${x}</i><span>${n || '·'}</span></button>`; }).join('') +
-        (/[MNO]/.test(l) ? '' : '<span></span>') + `</div>`).join('') + `</div><div id="shelfdetail"></div>`;
+      [...new Set(ALL.map(x => SHGRP[x]))].map(g => `<div class="mrow"><b>${esc(g)}</b>` + ALL.filter(x => SHGRP[x] === g).map((x, i) => { const n = tot(x);
+        return `<button class="cell ${n ? 'has' : ''}" data-s="${esc(x)}" style="--a:${n / max};animation-delay:${i * 40}ms"><i>${esc(x)}</i><span>${n || '·'}</span></button>`; }).join('') +
+        `</div>`).join('') + `</div><div id="shelfdetail"></div>`;
     if (selShelf) showShelfDetail(selShelf);
   } catch (e) { box.textContent = t('errPre') + e.message; }
 }
@@ -379,7 +387,6 @@ $('file').onchange = async e => {
 };
 
 // ===== انتخاب قفسه =====
-$('pick').innerHTML = '<option value="">—</option>' + ALL.map(x => `<option>${x}</option>`).join('');
 $('pick').onchange = e => { setShelf(e.target.value); force = ''; if (shelf) msg('ok', t('curShelfMsg', { s:shelf })); };
 
 // ===== دوربین گوشی =====
@@ -510,4 +517,4 @@ $('login').addEventListener('submit', async e => { e.preventDefault();
   const { data, error } = await db.auth.signInWithPassword({ email:$('em').value, password:$('pw').value });
   if (error) $('lerr').textContent = t('loginErr'); else startApp(data.session); });
 applyAccent(); applyLang();
-db.auth.getSession().then(({ data }) => data.session ? startApp(data.session) : ($('login').hidden = false));
+if (!window.NO_AUTOBOOT) db.auth.getSession().then(({ data }) => data.session ? startApp(data.session) : ($('login').hidden = false));
