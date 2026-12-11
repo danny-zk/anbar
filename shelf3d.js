@@ -2,9 +2,9 @@
 console.log('shelf3d.js loaded');
 (function(){
   const MAP = [
-    { from:'A1', to:'D4', img:'warehouseA.png' },
-    { from:'E1', to:'L4', img:'warehouseE.png' },
-    { from:'M1', to:'O5', img:'warehouseM.png' }
+    { from:'A1', to:'D4', img:'warehouseA.PNG' },
+    { from:'E1', to:'L4', img:'warehouseE.PNG' },
+    { from:'M1', to:'O5', img:'warehouseM.PNG' }
   ];
   console.log('MAP:', MAP);
 
