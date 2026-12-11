@@ -3,10 +3,10 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>انبارداری</title></head>
 <body style="background:#000;color:#aaa;font-family:sans-serif;padding:20px">...
 <script>
-// این صفحه از همان app.html استفاده می‌کند ولی هسته‌ی چندشعبه‌ای (bcore.js)، branch.js، suggest.js و qty.js را جایگزین/اضافه می‌کند
+// این صفحه از همان app.html استفاده می‌کند ولی هسته‌ی چندشعبه‌ای (bcore.js)، branch.js و suggest.js را جایگزین/اضافه می‌کند
 fetch('app.html', { cache:'no-cache' }).then(r => r.text()).then(h => {
   h = h.replace('<script src="lang.js">', '<script>window.NO_AUTOBOOT=true<\/script><script src="lang.js">')
-       .replace('core.js', 'bcore.js').replace('</body>', '<script src="branch.js"><\/script><script src="suggest.js"><\/script><script src="qty.js"><\/script></body>');
+       .replace('core.js', 'bcore.js').replace('</body>', '<script src="branch.js"><\/script><script src="suggest.js"><\/script><script src="qty.js"><\/script><script src="theme3d.js"><\/script></body>');
   document.open(); document.write(h); document.close();
 });
 </script>
