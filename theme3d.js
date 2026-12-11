@@ -4,7 +4,7 @@ Object.assign(I.en, { sBg:'Background color', s3d:'3D warehouse scene' });
 const BG = { black:['#000000', 'مشکی', 'Black'], midnight:['#050a1c', 'سرمه‌ای', 'Midnight'], violet:['#0d0620', 'بنفش تیره', 'Deep violet'], forest:['#03130d', 'سبز تیره', 'Forest'],
   graphite:['#141416', 'گرافیت', 'Graphite'], wine:['#1a0509', 'شرابی', 'Wine'], ocean:['#021418', 'اقیانوسی', 'Ocean'], brown:['#140c05', 'قهوه‌ای', 'Brown'] };
 if (S.bg === undefined) S.bg = 'black';
-if (S.scene3d === undefined) S.scene3d = true;
+if (S.scene3d === undefined) S.scene3d = false;
 
 // ----- استایل: زیباتر کردن ظاهر + دکمه‌های رنگ پس‌زمینه -----
 const thStyle = document.createElement('style');
