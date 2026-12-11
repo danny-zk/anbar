@@ -6,7 +6,7 @@
 // این صفحه از همان app.html استفاده می‌کند ولی هسته‌ی چندشعبه‌ای (bcore.js)، branch.js و suggest.js را جایگزین/اضافه می‌کند
 fetch('app.html', { cache:'no-cache' }).then(r => r.text()).then(h => {
   h = h.replace('<script src="lang.js">', '<script>window.NO_AUTOBOOT=true<\/script><script src="lang.js">')
-       .replace('core.js', 'bcore.js').replace('</body>', '<script src="branch.js"><\/script><script src="suggest.js"><\/script><script src="qty.js"><\/script><script src="theme3d.js"><\/script></body>');
+       .replace('core.js', 'bcore.js').replace('</body>', '<script src="branch.js"><\/script><script src="suggest.js"><\/script><script src="qty.js"><\/script><script src="theme3d.js"><\/script><script src="shelf3d.js"><\/script></body>');
   document.open(); document.write(h); document.close();
 });
 </script>
