@@ -6,7 +6,7 @@
 fetch('app.html', { cache:'no-cache' }).then(r => r.text()).then(h => {
   h = h.replace('<script src="lang.js">', '<script>window.NO_AUTOBOOT=true<\/script><script src="lang.js">')
        .replace('core.js', 'bcore.js')
-       .replace('</body>', '<script src="branch.js"><\/script><script src="suggest.js"><\/script><script src="qty.js"><\/script><script src="theme3d.js"><\/script><script src="zones.js"><\/script><script src="find.js"><\/script></body>');
+       .replace('</body>', '<script src="branch.js"><\/script><script src="suggest.js"><\/script><script src="qty.js"><\/script><script src="theme3d.js"><\/script><script src="zones.js"><\/script><script src="find.js"><\/script><script src="undo.js"><\/script></body>');
   document.open(); document.write(h); document.close();
 });
 </script>
