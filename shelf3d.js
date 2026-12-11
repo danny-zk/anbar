@@ -1,14 +1,17 @@
-// ===== تصویر سه‌بعدی انبار بر اساس قفسه (A1-D4 / E1-L4 / M1-O5) =====
+// ===== دیباگ: بررسی اجرا و عکس‌ها =====
+console.log('shelf3d.js loaded');
 (function(){
   const MAP = [
     { from:'A1', to:'D4', img:'warehouseA.png' },
     { from:'E1', to:'L4', img:'warehouseE.png' },
     { from:'M1', to:'O5', img:'warehouseM.png' }
   ];
+  console.log('MAP:', MAP);
 
   const wrap = document.createElement('div');
-  wrap.style.cssText = 'position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;background:#000;perspective:900px';
+  wrap.style.cssText = 'position:fixed;inset:0;z-index:-2;pointer-events:none;overflow:hidden;background:#000;perspective:900px';
   document.body.prepend(wrap);
+  console.log('wrap added');
 
   const lay = [0,1].map(() => {
     const d = document.createElement('div');
@@ -16,6 +19,7 @@
     wrap.appendChild(d);
     return d;
   });
+  console.log('layers added:', lay.length);
 
   let active = 0, curImg = '';
 
@@ -37,6 +41,7 @@
   }
 
   function setImage(src){
+    console.log('setImage:', src, '| current:', curImg);
     if (!src || src === curImg) {
       if (!src) { lay[active].style.opacity = 0; curImg = ''; }
       return;
@@ -48,6 +53,7 @@
     active = next;
     curImg = src;
     lay[active].style.transform = 'scale(1.08)';
+    console.log('image set, active layer:', active);
   }
 
   let t0 = performance.now();
@@ -63,9 +69,14 @@
   let lastCode = '__';
   function sync(){
     let code = (typeof shelf !== 'undefined') ? shelf : '';
-    if (code !== lastCode) { lastCode = code; setImage(getImg(code)); }
+    if (code !== lastCode) {
+      console.log('shelf changed:', lastCode, '->', code);
+      lastCode = code;
+      setImage(getImg(code));
+    }
   }
 
   requestAnimationFrame(anim);
   setInterval(sync, 300);
+  console.log('shelf3d initialized');
 })();
