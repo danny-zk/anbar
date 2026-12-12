@@ -1,6 +1,6 @@
-// ===== آدرس‌دهی خودکار از اکسل (bulk-address.js) v2 =====
+// ===== آدرس‌دهی خودکار از اکسل (bulk-address.js) v3 — بهینه‌شده =====
 (function(){
-  console.log('[bulk-address] v2 loaded');
+  console.log('[bulk-address] v3 loaded');
   const MAX_PER_SHELF = 20;
   const MALE_RANGE = ['A','B','C','D'];
   const FEMALE_RANGE = ['E','F','G','H'];
@@ -16,6 +16,7 @@
     { words: ['کاردیگان','سوئتشرت','هودی','پلیور','بلوز','بافت','ژاکت'], cat: 'بافت' },
     { words: ['کاپشن','بارانی','پالتو','جکت','وست','کت'], cat: 'کت' },
   ];
+
   function detectCategory(p){ const n = String(p||'').toLowerCase(); for (const r of CATEGORY_RULES) for (const w of r.words) if (n.includes(w)) return r.cat; return 'سایر'; }
   function detectGender(p){ const n = String(p||''); if (n.includes('زنانه')) return 'F'; if (n.includes('مردانه')) return 'M'; return null; }
   function getArticle(c){ return String(c||'').replace(/\D/g,'').slice(0,8); }
@@ -26,19 +27,40 @@
     }
     return ALL.filter(s => range.includes(s[0]));
   }
+
+  // ← بهینه‌شده: کش + صفحه‌بندی + فقط model
   async function loadShelfData(){
-    const { data, error } = await db.from('units').select('shelf,barcode').eq('status','in_stock');
-    if (error) throw error;
+    const cached = sessionStorage.getItem('shelfDataCache');
+    if (cached) {
+      try {
+        const parsed = JSON.parse(cached);
+        if (Date.now() - parsed.time < 5 * 60 * 1000) return parsed.data;
+      } catch (e) {}
+    }
     const counts = {}, shelfCats = {};
-    (data||[]).forEach(r => {
-      counts[r.shelf] = (counts[r.shelf]||0)+1;
-      const name = (typeof nameOf === 'function') ? nameOf(r.barcode) : '';
-      const cat = detectCategory(name);
-      shelfCats[r.shelf] = shelfCats[r.shelf] || {};
-      shelfCats[r.shelf][cat] = (shelfCats[r.shelf][cat]||0)+1;
-    });
-    return { counts, shelfCats };
+    let from = 0;
+    while (true) {
+      const { data, error } = await db.from('units')
+        .select('shelf,model')
+        .eq('status', 'in_stock')
+        .range(from, from + 999);
+      if (error) throw error;
+      if (!data || !data.length) break;
+      data.forEach(r => {
+        counts[r.shelf] = (counts[r.shelf] || 0) + 1;
+        const name = (typeof nameOf === 'function') ? nameOf(r.model) : '';
+        const cat = detectCategory(name);
+        shelfCats[r.shelf] = shelfCats[r.shelf] || {};
+        shelfCats[r.shelf][cat] = (shelfCats[r.shelf][cat] || 0) + 1;
+      });
+      if (data.length < 1000) break;
+      from += 1000;
+    }
+    const result = { counts, shelfCats };
+    try { sessionStorage.setItem('shelfDataCache', JSON.stringify({ time: Date.now(), data: result })); } catch (e) {}
+    return result;
   }
+
   async function loadArticleShelfMap(articles){
     if (!articles.length) return {};
     const map = {};
@@ -50,11 +72,13 @@
     }
     return map;
   }
+
   async function planAddressing(rows){
     const { counts, shelfCats } = await loadShelfData();
     const articles = [...new Set(rows.map(r => getArticle(r.PartCode)).filter(Boolean))];
     const articleMap = await loadArticleShelfMap(articles);
     const articleTargetShelf = {};
+
     for (const art of articles) {
       if (articleMap[art]) { articleTargetShelf[art] = articleMap[art]; continue; }
       const sample = rows.find(r => getArticle(r.PartCode) === art);
@@ -64,9 +88,10 @@
       const sameCat = shelves.filter(s => (shelfCats[s]||{})[category] > 0);
       const pool = sameCat.length ? sameCat : shelves;
       pool.sort((a,b) => (counts[a]||0) - (counts[b]||0));
-      let chosen = pool.find(s => (counts[s]||0)+1 <= MAX_PER_SHELF) || pool[0];
+      let chosen = pool.find(s => (counts[s]||0) + 1 <= MAX_PER_SHELF) || pool[0];
       articleTargetShelf[art] = chosen;
     }
+
     const plan = [];
     for (const row of rows) {
       const art = getArticle(row.PartCode);
@@ -74,29 +99,44 @@
       const category = detectCategory(row.PartName);
       const qty = Math.max(1, parseInt(row.Quantity,10)||1);
       let shelf = articleTargetShelf[art];
-      const shelves = shelvesFor(gender);
-      if ((counts[shelf]||0)+qty > MAX_PER_SHELF) {
-        const sameCat = shelves.filter(s => (shelfCats[s]||{})[category] > 0);
-        const pool = sameCat.length ? sameCat : shelves;
+      let warning = '';
+
+      if ((counts[shelf]||0) + qty > MAX_PER_SHELF) {
+        const sameCat = shelvesFor(gender).filter(s => (shelfCats[s]||{})[category] > 0);
+        const pool = sameCat.length ? sameCat : shelvesFor(gender);
         const sorted = pool.slice().sort((a,b) => (counts[a]||0) - (counts[b]||0));
-        for (const s of sorted) if ((counts[s]||0)+qty <= MAX_PER_SHELF) { shelf = s; break; }
+        let found = null;
+        for (const s of sorted) {
+          if ((counts[s]||0) + qty <= MAX_PER_SHELF) { found = s; break; }
+        }
+        if (found) {
+          shelf = found;
+        } else {
+          shelf = sorted[0];
+          const list = shelvesFor(gender).map(s => `${s}:${counts[s]||0}`).join(' | ');
+          warning = `هیچ قفسه‌ای جا ندارد (${list})`;
+        }
       }
-      counts[shelf] = (counts[shelf]||0)+qty;
+
+      counts[shelf] = (counts[shelf]||0) + qty;
       shelfCats[shelf] = shelfCats[shelf] || {};
-      shelfCats[shelf][category] = (shelfCats[shelf][category]||0)+qty;
+      shelfCats[shelf][category] = (shelfCats[shelf][category]||0) + qty;
+
       plan.push({
         date: row.Date, partCode: row.PartCode, partName: row.PartName, qty, article: art, gender, category, shelf,
         status: articleMap[art] ? 'موجود' : 'جدید',
-        warning: ((counts[shelf]||0) > MAX_PER_SHELF) ? `قفسه ${shelf} بیش از ${MAX_PER_SHELF}` : ''
+        warning
       });
     }
     return plan;
   }
+
   const box = document.createElement('div');
   box.id = 'bulkaddr'; box.className = 'panel'; box.style.display = 'none';
   const app = document.getElementById('app');
   if (app) app.appendChild(box);
   let plan = [];
+
   function renderPlan(){
     if (!plan.length) { box.innerHTML = ''; return; }
     const rowsHtml = plan.map((r,i) => `
@@ -114,8 +154,9 @@
         <td style="padding:6px;text-align:center;font-size:12px">${r.gender==='F'?'زنانه':'مردانه'}</td>
         <td style="padding:6px;text-align:center;font-size:11px;color:var(--brand)">${esc(r.category)}</td>
         <td style="padding:6px;text-align:center;font-size:11px;color:${r.status==='جدید'?'var(--brand)':'var(--mute)'}">${r.status}</td>
-        <td style="padding:6px;text-align:center;font-size:11px;color:var(--warn)">${esc(r.warning)}</td>
+        <td style="padding:6px;text-align:center;font-size:11px;color:${r.warning ? '#ff6b6b' : 'var(--warn)'};font-weight:${r.warning ? '700' : '400'}">${esc(r.warning)}</td>
       </tr>`).join('');
+
     box.innerHTML = `
       <h2 style="margin:0 0 8px">پیش‌نمایش آدرس‌دهی — ${plan.length} ردیف</h2>
       <div style="max-height:50vh;overflow:auto;border:1px solid rgba(255,255,255,.1);border-radius:8px">
@@ -132,9 +173,11 @@
         <button class="gobtn alt" id="addr-cancel">انصراف</button>
         <span id="addr-progress" class="mute" style="margin-inline-start:auto"></span>
       </div>`;
+
     box.querySelectorAll('.addr-qty').forEach(inp => { inp.onchange = () => { const i=+inp.dataset.i; plan[i].qty=Math.max(1,parseInt(inp.value,10)||1); }; });
     box.querySelectorAll('.addr-shelf').forEach(sel => { sel.onchange = () => { const i=+sel.dataset.i; plan[i].shelf=sel.value; plan[i].warning=''; }; });
     box.querySelector('#addr-ck-all').onchange = e => { box.querySelectorAll('.addr-ck').forEach(c => { c.checked = e.target.checked; }); };
+
     const bulkBtn = document.createElement('button');
     bulkBtn.className = 'gobtn alt';
     bulkBtn.textContent = 'تغییر قفسه انتخاب‌شده‌ها';
@@ -148,10 +191,12 @@
       renderPlan();
     };
     box.querySelector('#addr-confirm').parentNode.insertBefore(bulkBtn, box.querySelector('#addr-confirm'));
+
     box.querySelector('#addr-confirm').onclick = doConfirm;
     box.querySelector('#addr-export').onclick = doExport;
     box.querySelector('#addr-cancel').onclick = () => { box.style.display='none'; plan=[]; };
   }
+
   async function doConfirm(){
     if (!plan.length) return;
     const total = plan.reduce((s,r)=>s+r.qty,0);
@@ -169,6 +214,8 @@
         done += chunk.length;
         prog.textContent = `${done} / ${inserts.length}`;
       }
+      // پاک کردن کش بعد از insert
+      sessionStorage.removeItem('shelfDataCache');
       msg('ok', `${done} واحد با موفقیت اضافه شد`);
       if (typeof pushUndo === 'function') {
         const barcodes = [...new Set(plan.map(r=>r.partCode))];
@@ -185,6 +232,7 @@
     } catch (err) { msg('err', 'خطا: ' + err.message + ` (${done} تا ثبت شد)`); }
     finally { btn.disabled = false; }
   }
+
   function doExport(){
     if (!plan.length) return;
     const rows = plan.map(r => ({
@@ -197,6 +245,7 @@
     wb.Workbook = { Views: [{ RTL: true }] };
     XLSX.writeFile(wb, 'address-' + new Date().toISOString().slice(0,10) + '.xlsx');
   }
+
   async function onFile(f){
     box.style.display = ''; box.innerHTML = `<p class="mute">در حال خواندن...</p>`;
     try {
@@ -218,6 +267,7 @@
       renderPlan();
     } catch (err) { box.innerHTML = `<p style="color:var(--err)">خطا: ${esc(err.message)}</p>`; }
   }
+
   function addMenuButton(){
     const mImport = document.getElementById('mImport');
     if (!mImport || document.getElementById('mAddress')) return;
@@ -227,12 +277,15 @@
     btn.onclick = () => { document.body.classList.remove('menu'); document.getElementById('addrfile').click(); };
     mImport.insertAdjacentElement('afterend', btn);
   }
+
   const fileIn = document.createElement('input');
   fileIn.type = 'file'; fileIn.accept = '.xlsx,.xls,.csv';
   fileIn.id = 'addrfile'; fileIn.hidden = true;
   document.body.appendChild(fileIn);
   fileIn.onchange = e => { const f = e.target.files[0]; if (f) onFile(f); e.target.value=''; };
+
   const iv = setInterval(() => { if (document.getElementById('mImport')) { addMenuButton(); clearInterval(iv); } }, 500);
   setTimeout(() => clearInterval(iv), 10000);
-  console.log('[bulk-address] v2 ready');
+
+  console.log('[bulk-address] v3 ready');
 })();
