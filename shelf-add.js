@@ -1,14 +1,28 @@
-// ===== افزودن آیتم به قفسه از نقشه (shelf-add.js) =====
+// ===== افزودن آیتم به قفسه از نقشه (shelf-add.js) v2 =====
 (function(){
-  console.log('[shelf-add.js] loaded');
+  console.log('[shelf-add.js] v2 loaded');
 
-  // تابع اضافه کردن آیتم به قفسه
   async function addItemsToShelf(shelf, barcode, qty){
     if (!shelf || !barcode) throw new Error('قفسه و بارکد الزامی است');
     if (!/^\d{8,14}$/.test(barcode)) throw new Error('بارکد باید ۸ تا ۱۴ رقم باشد');
     const n = Math.max(1, parseInt(qty, 10) || 1);
 
-    // چک کن ظرفیت قفسه
+    // چک مدل: آیا همین مدل در قفسه‌ی دیگه‌ایه؟
+    const model = barcode.slice(0, 8);
+    const { data: otherShelves } = await db.from('units')
+      .select('shelf')
+      .eq('model', model)
+      .eq('status', 'in_stock')
+      .neq('shelf', shelf)
+      .limit(1);
+
+    if (otherShelves && otherShelves.length) {
+      const other = otherShelves[0].shelf;
+      const ok = confirm(`⚠️ این مدل (${model}) قبلاً در قفسه ${other} موجود است.\n\nآیا مطمئنید که می‌خواهید در قفسه ${shelf} هم بگذارید؟`);
+      if (!ok) return false;
+    }
+
+    // چک ظرفیت
     const { count, error: e1 } = await db.from('units')
       .select('id', { count: 'exact', head: true })
       .eq('shelf', shelf)
@@ -36,20 +50,16 @@
 
     // پاک کردن کش bulk-address
     sessionStorage.removeItem('shelfDataCache');
-
     return true;
   }
 
-  // تزریق UI به showShelfDetail
   if (typeof showShelfDetail === 'function') {
     const _showShelfDetail = showShelfDetail;
     window.showShelfDetail = function(k){
       _showShelfDetail(k);
-      // بعد از رندر، بخش افزودن رو اضافه کن
       setTimeout(() => {
         const detail = document.getElementById('shelfdetail');
         if (!detail) return;
-        // اگه قبلاً اضافه شده، پاک کن
         const old = detail.querySelector('#add-to-shelf');
         if (old) old.remove();
 
@@ -73,14 +83,11 @@
         const qtyInput = addBox.querySelector('#add-qty');
         const msgEl = addBox.querySelector('#add-msg');
         const goBtn = addBox.querySelector('#add-go');
-
         bcInput.focus();
 
-        // Enter در بارکد → فوکوس روی تعداد
         bcInput.addEventListener('keydown', e => {
           if (e.key === 'Enter') { e.preventDefault(); qtyInput.focus(); qtyInput.select(); }
         });
-        // Enter در تعداد → افزودن
         qtyInput.addEventListener('keydown', e => {
           if (e.key === 'Enter') { e.preventDefault(); goBtn.click(); }
         });
@@ -88,9 +95,10 @@
         goBtn.onclick = async () => {
           const bc = bcInput.value.trim();
           const qty = qtyInput.value;
-          if (!bc) { msgEl.textContent = 'بارکد را وارد کنید'; return; }
+          if (!bc) { msgEl.textContent = 'بارکد را وارد کنید'; msgEl.style.color = 'var(--err)'; return; }
           goBtn.disabled = true;
           msgEl.textContent = 'در حال افزودن...';
+          msgEl.style.color = 'var(--mute)';
           try {
             const ok = await addItemsToShelf(k, bc, qty);
             if (ok) {
@@ -99,7 +107,6 @@
               bcInput.value = '';
               qtyInput.value = '1';
               bcInput.focus();
-              // رفرش نقشه و لیست
               if (typeof loadShelves === 'function') loadShelves();
               if (typeof loadRecent === 'function') loadRecent();
             } else {
@@ -117,5 +124,5 @@
     };
   }
 
-  console.log('[shelf-add.js] ready');
+  console.log('[shelf-add.js] v2 ready');
 })();
