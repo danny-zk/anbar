@@ -121,4 +121,118 @@
       <div style="max-height:50vh;overflow:auto;border:1px solid rgba(255,255,255,.1);border-radius:8px">
         <table style="width:100%;border-collapse:collapse;font-size:12px">
           <thead style="position:sticky;top:0;background:rgba(0,0,0,.6);z-index:1">
-            <tr><th style="padding:6px"><input type="checkbox" id="
+            <tr><th style="padding:6px"><input type="checkbox" id="addr-ck-all"></th><th>تاریخ</th><th>بارکد</th><th>نام</th><th>تعداد</th><th>قفسه</th><th>جنسیت</th><th>دسته</th><th>وضعیت</th><th>هشدار</th></tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+      <div class="btnrow" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+        <button class="gobtn" id="addr-confirm">تایید و افزودن به انبار</button>
+        <button class="gobtn alt" id="addr-export">دانلود گزارش اکسل</button>
+        <button class="gobtn alt" id="addr-cancel">انصراف</button>
+        <span id="addr-progress" class="mute" style="margin-inline-start:auto"></span>
+      </div>`;
+    box.querySelectorAll('.addr-qty').forEach(inp => { inp.onchange = () => { const i=+inp.dataset.i; plan[i].qty=Math.max(1,parseInt(inp.value,10)||1); }; });
+    box.querySelectorAll('.addr-shelf').forEach(sel => { sel.onchange = () => { const i=+sel.dataset.i; plan[i].shelf=sel.value; plan[i].warning=''; }; });
+    box.querySelector('#addr-ck-all').onchange = e => { box.querySelectorAll('.addr-ck').forEach(c => { c.checked = e.target.checked; }); };
+    const bulkBtn = document.createElement('button');
+    bulkBtn.className = 'gobtn alt';
+    bulkBtn.textContent = 'تغییر قفسه انتخاب‌شده‌ها';
+    bulkBtn.onclick = () => {
+      const sel = [...box.querySelectorAll('.addr-ck')].filter(c=>c.checked).map(c=>+c.dataset.i);
+      if (!sel.length) return alert('هیچ ردیفی انتخاب نشده');
+      const target = prompt('قفسه‌ی مقصد را وارد کنید (مثلاً A2):');
+      if (!target) return;
+      const t = target.trim().toUpperCase();
+      sel.forEach(i => { plan[i].shelf = t; plan[i].warning = ''; });
+      renderPlan();
+    };
+    box.querySelector('#addr-confirm').parentNode.insertBefore(bulkBtn, box.querySelector('#addr-confirm'));
+    box.querySelector('#addr-confirm').onclick = doConfirm;
+    box.querySelector('#addr-export').onclick = doExport;
+    box.querySelector('#addr-cancel').onclick = () => { box.style.display='none'; plan=[]; };
+  }
+  async function doConfirm(){
+    if (!plan.length) return;
+    const total = plan.reduce((s,r)=>s+r.qty,0);
+    if (!confirm(`${total} واحد در ${plan.length} ردیف به انبار اضافه شود؟`)) return;
+    const btn = box.querySelector('#addr-confirm'), prog = box.querySelector('#addr-progress');
+    btn.disabled = true;
+    const inserts = [];
+    for (const r of plan) for (let i=0;i<r.qty;i++) inserts.push({ barcode:r.partCode, shelf:r.shelf });
+    let done = 0;
+    try {
+      for (let i=0;i<inserts.length;i+=500){
+        const chunk = inserts.slice(i,i+500);
+        const { error } = await db.from('units').insert(chunk);
+        if (error) throw error;
+        done += chunk.length;
+        prog.textContent = `${done} / ${inserts.length}`;
+      }
+      msg('ok', `${done} واحد با موفقیت اضافه شد`);
+      if (typeof pushUndo === 'function') {
+        const barcodes = [...new Set(plan.map(r=>r.partCode))];
+        pushUndo(`افزودن ${done} واحد از اکسل`, async () => {
+          for (const bc of barcodes) {
+            const { data } = await db.from('units').select('id').eq('barcode', bc).order('created_at', {ascending:false}).limit(plan.filter(r=>r.partCode===bc).reduce((s,r)=>s+r.qty,0));
+            if (data && data.length) await db.from('units').delete().in('id', data.map(x=>x.id));
+          }
+        });
+      }
+      if (typeof loadRecent === 'function') loadRecent();
+      if (typeof loadShelves === 'function') loadShelves();
+      plan = []; box.style.display = 'none';
+    } catch (err) { msg('err', 'خطا: ' + err.message + ` (${done} تا ثبت شد)`); }
+    finally { btn.disabled = false; }
+  }
+  function doExport(){
+    if (!plan.length) return;
+    const rows = plan.map(r => ({
+      'تاریخ': r.date||'', 'بارکد': r.partCode, 'نام کالا': r.partName, 'آرتیکل': r.article,
+      'جنسیت': r.gender==='F'?'زنانه':'مردانه', 'دسته': r.category, 'تعداد': r.qty, 'قفسه': r.shelf,
+      'وضعیت': r.status, 'هشدار': r.warning || ''
+    }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'آدرس‌دهی');
+    wb.Workbook = { Views: [{ RTL: true }] };
+    XLSX.writeFile(wb, 'address-' + new Date().toISOString().slice(0,10) + '.xlsx');
+  }
+  async function onFile(f){
+    box.style.display = ''; box.innerHTML = `<p class="mute">در حال خواندن...</p>`;
+    try {
+      const wb = XLSX.read(await f.arrayBuffer(), { type:'array' });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const raw = XLSX.utils.sheet_to_json(ws, { defval:'' });
+      if (!raw.length) throw new Error('فایل خالی است');
+      const sample = raw[0], cols = Object.keys(sample);
+      const dateCol = cols.find(c => /date|تاریخ/i.test(c)) || cols[0];
+      const codeCol = cols.find(c => /partcode|barcode|بارکد|کد/i.test(c)) || cols[1];
+      const nameCol = cols.find(c => /partname|name|نام/i.test(c)) || cols[2];
+      const qtyCol  = cols.find(c => /quantity|qty|تعداد/i.test(c)) || cols[3];
+      const rows = raw.map(r => ({
+        Date: r[dateCol], PartCode: String(r[codeCol]).trim(),
+        PartName: String(r[nameCol]||'').trim(), Quantity: parseInt(r[qtyCol],10)||1
+      })).filter(r => r.PartCode && r.PartCode.length >= 8);
+      if (!rows.length) throw new Error('هیچ ردیف معتبری نیست');
+      plan = await planAddressing(rows);
+      renderPlan();
+    } catch (err) { box.innerHTML = `<p style="color:var(--err)">خطا: ${esc(err.message)}</p>`; }
+  }
+  function addMenuButton(){
+    const mImport = document.getElementById('mImport');
+    if (!mImport || document.getElementById('mAddress')) return;
+    const btn = document.createElement('button');
+    btn.id = 'mAddress'; btn.className = 'mi';
+    btn.textContent = 'آدرس‌دهی خودکار از اکسل';
+    btn.onclick = () => { document.body.classList.remove('menu'); document.getElementById('addrfile').click(); };
+    mImport.insertAdjacentElement('afterend', btn);
+  }
+  const fileIn = document.createElement('input');
+  fileIn.type = 'file'; fileIn.accept = '.xlsx,.xls,.csv';
+  fileIn.id = 'addrfile'; fileIn.hidden = true;
+  document.body.appendChild(fileIn);
+  fileIn.onchange = e => { const f = e.target.files[0]; if (f) onFile(f); e.target.value=''; };
+  const iv = setInterval(() => { if (document.getElementById('mImport')) { addMenuButton(); clearInterval(iv); } }, 500);
+  setTimeout(() => clearInterval(iv), 10000);
+  console.log('[bulk-address] v2 ready');
+})();
