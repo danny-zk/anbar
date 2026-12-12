@@ -1,13 +1,12 @@
-// ===== افزودن آیتم به قفسه از نقشه (shelf-add.js) v2 =====
+// ===== افزودن آیتم به قفسه از نقشه (shelf-add.js) v3 =====
 (function(){
-  console.log('[shelf-add.js] v2 loaded');
+  console.log('[shelf-add.js] v3 loaded');
 
   async function addItemsToShelf(shelf, barcode, qty){
     if (!shelf || !barcode) throw new Error('قفسه و بارکد الزامی است');
     if (!/^\d{8,14}$/.test(barcode)) throw new Error('بارکد باید ۸ تا ۱۴ رقم باشد');
     const n = Math.max(1, parseInt(qty, 10) || 1);
 
-    // چک مدل: آیا همین مدل در قفسه‌ی دیگه‌ایه؟
     const model = barcode.slice(0, 8);
     const { data: otherShelves } = await db.from('units')
       .select('shelf')
@@ -17,29 +16,24 @@
       .limit(1);
 
     if (otherShelves && otherShelves.length) {
-      const other = otherShelves[0].shelf;
-      const ok = confirm(`⚠️ این مدل (${model}) قبلاً در قفسه ${other} موجود است.\n\nآیا مطمئنید که می‌خواهید در قفسه ${shelf} هم بگذارید؟`);
-      if (!ok) return false;
+      return { action: 'wrong', otherShelf: otherShelves[0].shelf, barcode, qty: n };
     }
 
-    // چک ظرفیت
     const { count, error: e1 } = await db.from('units')
       .select('id', { count: 'exact', head: true })
       .eq('shelf', shelf)
       .eq('status', 'in_stock');
     if (e1) throw e1;
     if ((count || 0) + n > 20) {
-      if (!confirm(`قفسه ${shelf} الان ${count} عدد دارد. با ${n} عدد جدید، از ۲۰ بیشتر می‌شود. ادامه؟`)) return false;
+      if (!confirm(`قفسه ${shelf} الان ${count} عدد دارد. با ${n} عدد جدید، از ۲۰ بیشتر می‌شود. ادامه؟`)) return { action: 'cancel' };
     }
 
-    // insert
     const arr = [];
     for (let i = 0; i < n; i++) arr.push({ barcode, shelf });
     const { data, error } = await db.from('units').insert(arr).select('id');
     if (error) throw error;
     if (!data || data.length !== n) throw new Error('همه‌ی ردیف‌ها ثبت نشد');
 
-    // Undo
     if (typeof pushUndo === 'function') {
       const ids = data.map(x => x.id);
       pushUndo(`افزودن ${n} عدد ${barcode} به ${shelf}`, async () => {
@@ -47,10 +41,8 @@
         if (e2) throw e2;
       });
     }
-
-    // پاک کردن کش bulk-address
     sessionStorage.removeItem('shelfDataCache');
-    return true;
+    return { action: 'ok', count: n };
   }
 
   if (typeof showShelfDetail === 'function') {
@@ -75,7 +67,7 @@
                    style="width:80px;padding:10px;text-align:center;direction:ltr;background:rgba(0,0,0,.4);color:var(--ink);border:1px solid rgba(255,255,255,.2);border-radius:10px;font-family:inherit;font-size:16px">
             <button id="add-go" class="gobtn" style="padding:10px 18px;min-width:0">افزودن</button>
           </div>
-          <p id="add-msg" class="mute" style="margin:6px 0 0;font-size:12px"></p>
+          <div id="add-msg" class="mute" style="margin:6px 0 0;font-size:12px"></div>
         `;
         detail.appendChild(addBox);
 
@@ -100,8 +92,8 @@
           msgEl.textContent = 'در حال افزودن...';
           msgEl.style.color = 'var(--mute)';
           try {
-            const ok = await addItemsToShelf(k, bc, qty);
-            if (ok) {
+            const result = await addItemsToShelf(k, bc, qty);
+            if (result.action === 'ok') {
               msgEl.textContent = `${qty} عدد ${bc} به ${k} اضافه شد`;
               msgEl.style.color = 'var(--ok, #3ddc97)';
               bcInput.value = '';
@@ -109,6 +101,52 @@
               bcInput.focus();
               if (typeof loadShelves === 'function') loadShelves();
               if (typeof loadRecent === 'function') loadRecent();
+            } else if (result.action === 'wrong') {
+              msgEl.innerHTML = `
+                <div style="display:flex;flex-direction:column;gap:8px;margin-top:6px">
+                  <div style="color:var(--err)">⚠️ این مدل در قفسه <b>${esc(result.otherShelf)}</b> موجود است.</div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap">
+                    <button class="gobtn" id="gotoOtherBtn" style="padding:6px 12px;min-width:0;font-size:13px">برو به قفسه ${esc(result.otherShelf)}</button>
+                    <button class="gobtn alt" id="forceAddBtn" style="padding:6px 12px;min-width:0;font-size:13px">ثبت اجباری در ${esc(k)}</button>
+                  </div>
+                </div>
+              `;
+              msgEl.style.color = '';
+              document.getElementById('gotoOtherBtn').onclick = () => {
+                if (typeof loadShelves === 'function') loadShelves();
+                const cell = document.querySelector(`.cell[data-s="${result.otherShelf}"]`);
+                if (cell) cell.click();
+                setTimeout(() => {
+                  const m = document.getElementById('add-msg');
+                  if (m) { m.textContent = `قفسه ${result.otherShelf} باز شد — بارکد را دوباره وارد کنید`; m.style.color = 'var(--mute)'; }
+                  const inp = document.getElementById('add-bc');
+                  if (inp) { inp.value = result.barcode; inp.focus(); }
+                }, 200);
+              };
+              document.getElementById('forceAddBtn').onclick = async () => {
+                try {
+                  const arr = [];
+                  for (let i = 0; i < result.qty; i++) arr.push({ barcode: result.barcode, shelf: k });
+                  const { data, error } = await db.from('units').insert(arr).select('id');
+                  if (error) throw error;
+                  if (typeof pushUndo === 'function') {
+                    const ids = data.map(x => x.id);
+                    pushUndo(`افزودن ${result.qty} عدد ${result.barcode} به ${k}`, async () => {
+                      await db.from('units').delete().in('id', ids);
+                    });
+                  }
+                  sessionStorage.removeItem('shelfDataCache');
+                  msgEl.textContent = `${result.qty} عدد ${result.barcode} به ${k} اضافه شد`;
+                  msgEl.style.color = 'var(--ok, #3ddc97)';
+                  bcInput.value = '';
+                  qtyInput.value = '1';
+                  if (typeof loadShelves === 'function') loadShelves();
+                  if (typeof loadRecent === 'function') loadRecent();
+                } catch (err) {
+                  msgEl.textContent = 'خطا: ' + err.message;
+                  msgEl.style.color = 'var(--err)';
+                }
+              };
             } else {
               msgEl.textContent = 'لغو شد';
               msgEl.style.color = 'var(--mute)';
@@ -124,5 +162,5 @@
     };
   }
 
-  console.log('[shelf-add.js] v2 ready');
+  console.log('[shelf-add.js] v3 ready');
 })();
