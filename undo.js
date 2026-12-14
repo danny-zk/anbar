@@ -68,24 +68,18 @@
 
   // ۱) delRows (حذف تکی/گروهی)
   if (typeof delRows === 'function') {
-    const _delRows = delRows;
-    window.delRows = async function(query, question){
-      // قبل از حذف، idها رو ذخیره کن
-      const { data: rows } = await query.select('*');
-      if (!rows || !rows.length) {
-        // بذار تابع اصلی پیام خطا بده
-        return _delRows(query, question);
-      }
-      if (!confirm(question)) return false;
-      const { data: del, error } = await db.from('units').delete().in('id', rows.map(r => r.id)).select('id');
-      if (error) { msg('err', 'خطا: ' + error.message); return false; }
-      if (!del || !del.length) { msg('err', 'حذف نشد'); return false; }
-      // ثبت در Undo
-      pushUndo(`حذف ${del.length} واحد`, async () => {
-        // برگرداندن با insert (بدون id، چون id خودکاره)
-        const toInsert = rows.map(r => {
-          const { id, ...rest } = r;
-          return rest;
+    const _delRows = delRows;window.delRows = async function(query, question){
+  if (!confirm(question)) return false;
+  const { data: rows, error } = await query.select('*');   // حذف فقط بعد از تأیید
+  if (error) { msg('err', t('errPre') + error.message); return false; }
+  if (!rows || !rows.length) { msg('err', t('delDenied')); return false; }
+  pushUndo(`حذف ${rows.length} واحد`, async () => {
+    const { error: e2 } = await db.from('units').insert(rows.map(({ id, model, ...rest }) => rest));
+    if (e2) throw e2;
+  });
+  msg('ok', t('delDone', { n: rows.length }));
+  return true;
+};;
         });
         const { error: e2 } = await db.from('units').insert(toInsert);
         if (e2) throw e2;
