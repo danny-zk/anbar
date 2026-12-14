@@ -1,4 +1,4 @@
-// ===== آدرس‌دهی خودکار با تایید (smart-shelf.js) — بازنویسی کامل =====
+// ===== آدرس‌دهی خودکار با تایید (smart-shelf.js) — بازنویسی کامل + بهینه‌سازی =====
 // بعد از undo.js لود شود (آخرین فایل).
 // قاعده‌ها:
 //  1) همان مدل اگر جایی در انبار هست، همان‌جا (مگر قفسه پر علامت خورده باشد)
@@ -45,8 +45,11 @@
   const RE_W_IMPLIED = /دامن|تاپ|کراپ|سارافون|شومیز|تونیک|مانتو|ساپورت|blouse|skirt/;
 
   const cache = new Map();
+  const EMPTY_CLS = Object.freeze({ gender:'', cat:'', type:'', label:'', key:'|?' });
   function classify(barcode) {
     const raw = nameOf(barcode) || '';
+    // اگر نام هنوز لود نشده، کش نکن تا بعداً که لود شد درست طبقه‌بندی شود
+    if (!raw) return EMPTY_CLS;
     if (cache.has(raw)) return cache.get(raw);
     const n = flat(raw), hit = CATS.find(c => c[0].test(n)), w = RE_W.test(n), m = RE_M.test(n);
     let gender = w && !m ? 'women' : m && !w ? 'men' : '';
@@ -58,13 +61,25 @@
 
   // ---------- وضعیت انبار (شامل موارد در انتظار تایید) ----------
   let base = null, baseT = 0, pend = [], loaded = false;
+  let baseLoading = null;               // جلوگیری از loadBase هم‌زمان
   let full = new Set();
   try { full = new Set(JSON.parse(localStorage.getItem(LS.full) || '[]')); } catch (e) {}
   const saveFull = () => { try { localStorage.setItem(LS.full, JSON.stringify([...full])); } catch (e) {} };
   // نام کالاهای فایل اکسل که هنوز در جدول products ذخیره نشده‌اند (با تایید ذخیره می‌شوند)
   let stash = new Map(), shop = [];
   const openState = new Map();
-  const savePend = () => { try { localStorage.setItem(LS.shop + (email || ''), JSON.stringify(shop)); localStorage.setItem(LS.pend + (email || ''), JSON.stringify(pend));localStorage.setItem(LS.pn + (email || ''), JSON.stringify([...stash])); } catch (e) {} };
+
+  // ذخیره‌ی debounce‌شده تا روی هر اسکن/هر آیتم ایمپورت، JSON.stringify بزرگ اجرا نشود
+  let saveT = null;
+  const savePendNow = () => {
+    try {
+      localStorage.setItem(LS.shop + (email || ''), JSON.stringify(shop));
+      localStorage.setItem(LS.pend + (email || ''), JSON.stringify(pend));
+      localStorage.setItem(LS.pn + (email || ''), JSON.stringify([...stash]));
+    } catch (e) {}
+  };
+  const savePend = () => { clearTimeout(saveT); saveT = setTimeout(savePendNow, 250); };
+
   const setName = (code, name) => { stash.set(code, name); names[z0(code)] = name; };
   const autoOn = () => { try { return localStorage.getItem(LS.auto) !== '0'; } catch (e) { return true; } };
 
@@ -72,10 +87,11 @@
   function add(st, b, shelf, n) {
     if (!st || !shelf) return;
     const c = classify(b), s = st.sh[shelf] || (st.sh[shelf] = { n: 0, g: {}, t: {} });
-    s.n += n; s.g[c.key] = (s.g[c.key] || 0) + n;
-    if (c.type) s.t[c.type] = (s.t[c.type] || 0) + n;
+    s.n += n;
+    const gk = c.key, gv = (s.g[gk] || 0) + n; s.g[gk] = gv > 0 ? gv : 0;
+    if (c.type) { const tv = (s.t[c.type] || 0) + n; s.t[c.type] = tv > 0 ? tv : 0; }
     const m = String(b).slice(0, 8), mm = st.model[m] || (st.model[m] = {});
-    mm[shelf] = (mm[shelf] || 0) + n;
+    const mv = (mm[shelf] || 0) + n; mm[shelf] = mv > 0 ? mv : 0;
   }
   async function loadBase() {
     if (base && Date.now() - baseT < 60000) return;
@@ -83,6 +99,8 @@
     rows.forEach(r => add(st, String(r.barcode), r.shelf, 1));
     pend.forEach(p => add(st, p.b, p.shelf, p.q));
     base = st; baseT = Date.now();
+    // اگر چیزی در انتظار بود، پیشنهادها را با base تازه دوباره رندر کن
+    if (pend.length && typeof render === 'function') render();
   }
 
   // ---------- پیشنهاد قفسه ----------
@@ -124,6 +142,7 @@
 
   // ---------- تغییر در صف انتظار ----------
   function reassign(it, shelf, why, manual) {
+    if (!base) { it.shelf = shelf; it.why = why; it.manual = !!manual; return; }
     if (it.shelf) add(base, it.b, it.shelf, -it.q);
     it.shelf = shelf; it.why = why; it.manual = !!manual;
     if (shelf) add(base, it.b, shelf, it.q);
@@ -143,14 +162,28 @@
     }
     return it;
   }
+
+  // اسکن یک کد در حالت آدرس‌دهی خودکار.
+  // مهم: فقط بار اول (اگر base هنوز ساخته نشده) منتظر می‌مانیم؛ در غیر این صورت
+  // رفرش base در پس‌زمینه انجام می‌شود تا اسکن هرگز بلاک نشود.
   async function queueItem(code) {
+    if (!autoOn()) return;
     ensureLoaded();
-    try { await loadBase(); } catch (e) { return msg('err', t('errPre') + e.message); }
+
+    if (!base) {
+      try { await loadBase(); } catch (e) { return msg('err', t('errPre') + e.message); }
+    } else if (Date.now() - baseT > 60000) {
+      if (!baseLoading) {
+        baseLoading = loadBase().catch(() => {}).finally(() => { baseLoading = null; });
+      }
+    }
+
     const it = enqueue(code, 1);
     savePend(); render();
     const nm = nameOf(code) || code;
     it.shelf ? msg('ok', `${nm} ← پیشنهاد: قفسه ${it.shelf} (هنوز ثبت نشده)`) : msg('err', `${nm}: قفسه‌ای پیشنهاد نشد، دستی انتخاب کنید`);
   }
+
   async function commit() {
     const items = pend.filter(p => p.shelf && validShelf(p.shelf)); if (!items.length) return;
     const n = items.reduce((a, p) => a + p.q, 0), k = new Set(items.map(p => p.shelf)).size;
@@ -189,16 +222,36 @@
 
   // ---------- ورود اکسل شارژ / نیوکالکشن ----------
   const digits = v => String(v == null ? '' : v).replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/\s/g, '');
-  // اکسل گاهی صفرهای اول بارکد را می‌خورد: با ستون مدل (۸ رقم اول)، یا موجودی انبار، یا قاعده‌ی «۱۱ رقم → ۱۳ رقم» برمی‌گردانیم
+  // بارکد اکسل ممکن است صفرهای اولش را از دست داده باشد.
+  // با کمک ستون مدل (۸ رقم اول) و مدل‌های موجود در انبار، طول درست را حدس می‌زنیم.
   function fixCode(b, m) {
     if (!/^\d{11,14}$/.test(b)) return '';
-    if (b.length >= 13) return b;
-    if (b.length === 12 && base && base.model[b.slice(0, 8)]) return b;
-    const cands = [...new Set([b, b.padStart(12, '0'), b.padStart(13, '0')])];
-    if (m) { const hit = cands.find(c => c.slice(0, 8) === m); if (hit) return hit; }
-    const st = cands.find(c => c.length > b.length && base && base.model[c.slice(0, 8)]);
-    if (st) return st;
-    return b.length === 11 ? b.padStart(13, '0') : b;
+    // اگر همین بارکد الان در انبار هست، دست‌نخورده برگردان
+    if (base && base.model[b.slice(0, 8)]) return b;
+    // اگر ستون مدل داریم و با pad کردن تا ۸ رقم اولش می‌خورد، همان را برگردان
+    if (m && m.length === 8 && b.length < 8) {
+      const cand = b.padStart(8, '0');
+      if (cand.slice(0, 8) === m) return cand;
+    }
+    // طول‌های ۱۱ و ۱۲ مشکوک به صفرِ خورده‌شده هستند: با base.model بررسی کن
+    if (base) {
+      for (const len of [12, 13, 14]) {
+        if (len <= b.length) continue;
+        const cand = b.padStart(len, '0');
+        if (base.model[cand.slice(0, 8)]) return cand;
+      }
+    }
+    // اگر ستون مدل داریم، بارکد را طوری pad کن که ۸ رقم اولش با مدل بخورد
+    if (m && m.length === 8) {
+      const need = 8 - b.length;
+      if (need > 0) {
+        const cand = b.padStart(8, '0');
+        if (cand.slice(0, 8) === m) return cand;
+      }
+    }
+    // پیش‌فرض: ۱۱ رقمی را ۱۳ رقمی کن (رایج‌ترین حالت EAN-13)
+    if (b.length === 11) return b.padStart(13, '0');
+    return b;
   }
   async function importFile(f) {
     ensureLoaded();
@@ -233,6 +286,7 @@
       if (!items.size) { info.textContent = 'ردیف معتبری پیدا نشد.'; return; }
       // کالاهای هم‌دسته پشت‌سرهم پیشنهاد می‌شوند تا کنار هم بنشینند
       const list = [...items].sort((a, b) => classify(a[0]).key.localeCompare(classify(b[0]).key) || a[0].localeCompare(b[0]));
+      // در حلقه savePend/render صدا نزن — فقط یک بار در انتها
       list.forEach(([b, q]) => enqueue(b, q));
       savePend(); render();
       const total = list.reduce((a, x) => a + x[1], 0), un = pend.filter(p => !p.shelf).length;
@@ -279,7 +333,8 @@
   // مدل‌هایی که به فروشگاه می‌روند: از لیست انبار برداشته می‌شوند و در لیست «فروشگاه» (و خروجی اکسل) می‌مانند
   function toShop(items) {
     items.forEach(it => {
-      add(base, it.b, it.shelf, -it.q); pend.splice(pend.indexOf(it), 1);
+      if (base) add(base, it.b, it.shelf, -it.q);
+      const i = pend.indexOf(it); if (i > -1) pend.splice(i, 1);
       const s = shop.find(x => x.b === it.b); if (s) s.q += it.q; else shop.push({ b: it.b, q: it.q });
     });
     savePend();
@@ -305,7 +360,9 @@
     msg('ok', `خروجی اکسل ساخته شد (${rows.length} ردیف انبار، ${shop.length} مورد فروشگاه)`);
   }
 
-  function render() {
+  // رندر با throttle تا چند بار پشت‌سرهم در یک فریم اجرا نشود
+  let renderT = null;
+  function renderNow() {
     const fl = [...full].filter(x => ALL.includes(x));
     $('autoFull').innerHTML = fl.length ? `<div class="mute" style="font-size:12px;margin-top:8px">قفسه‌های پر (برای برداشتن علامت بزنید):</div>` +
       fl.map(x => `<span class="achip" data-a="unfull" data-s="${esc(x)}">${esc(x)} ✕</span>`).join('') : '';
@@ -335,6 +392,10 @@
       `<div class="btnrow" style="margin-top:8px"><button class="gobtn danger" id="autoShopAll">حذف این ${view.length} مدل از لیست (رفت به فروشگاه)</button></div>` : '';
     $('autoList').innerHTML = head + html +
       `<div class="btnrow" style="margin-top:12px"><button class="gobtn" id="autoCommit" ${ready ? '' : 'disabled'}>تایید و ثبت ${ready} عدد در ${rk.size} قفسه</button><button class="gobtn alt" id="autoClear">پاک کردن لیست</button></div>` + shopHtml;
+  }
+  function render() {
+    if (renderT) return;
+    renderT = requestAnimationFrame(() => { renderT = null; renderNow(); });
   }
 
   panel.addEventListener('input', e => { if (e.target.id === 'autoQ') { query = e.target.value; render(); } });
