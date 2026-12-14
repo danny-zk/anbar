@@ -1,11 +1,5 @@
 // ===== آدرس‌دهی خودکار با تایید (smart-shelf.js) — بازنویسی کامل + بهینه‌سازی =====
 // بعد از undo.js لود شود (آخرین فایل).
-// قاعده‌ها:
-//  1) همان مدل اگر جایی در انبار هست، همان‌جا (مگر قفسه پر علامت خورده باشد)
-//  2) قفسه‌ی هم‌دسته (مثلاً شلوار جین کنار شلوار جین)
-//  3) قفسه‌ی خالی: بالاتنه‌ها از ابتدای محدوده، پایین‌تنه‌ها از انتهای محدوده
-//  4) قفسه‌ی هم‌نوع (بالاتنه با بالاتنه، پایین‌تنه با پایین‌تنه)
-// هیچ‌چیز بدون تایید شما در انبار ثبت نمی‌شود. ظرفیت قفسه ثابت نیست؛ خودتان «پر است» را می‌زنید.
 (function () {
   'use strict';
 
@@ -15,7 +9,6 @@
     women: { from: 'E', to: 'H', fa: 'زنانه' }
   };
   const LS = { full: 'anbar_full', auto: 'anbar_auto', pend: 'anbar_pending_', cap: 'anbar_cap', pn: 'anbar_pnames_', shop: 'anbar_shop_' };
-  // ظرفیت تقریبی هر قفسه (نرم): قفسه‌ای که به این تعداد رسید برای کالای جدید پیشنهاد نمی‌شود. ۰ = بدون محدودیت
   const capN = () => { try { const v = localStorage.getItem(LS.cap); return v === null ? 20 : Math.max(0, parseInt(v) || 0); } catch (e) { return 20; } };
   const TYPE_FA = { top: 'بالاتنه', bottom: 'پایین‌تنه' };
   const WHY = { model: 'همان مدل', cat: 'هم‌دسته', empty: 'قفسه‌ی خالی', type: 'هم‌نوع',
@@ -23,7 +16,6 @@
 
   // ---------- طبقه‌بندی از روی نام کالا ----------
   const flat = s => String(s || '').replace(/ي/g, 'ی').replace(/ك/g, 'ک').replace(/[\u200c\-_]+/g, ' ').toLowerCase();
-  // ترتیب مهم است: اولین تطابق برنده است
   const CATS = [
     [/شلوار\s*جین|جین|jean|denim/, 'jeans', 'bottom', 'شلوار جین'],
     [/شلوارک|short/, 'shorts', 'bottom', 'شلوارک'],
@@ -48,7 +40,6 @@
   const EMPTY_CLS = Object.freeze({ gender:'', cat:'', type:'', label:'', key:'|?' });
   function classify(barcode) {
     const raw = nameOf(barcode) || '';
-    // اگر نام هنوز لود نشده، کش نکن تا بعداً که لود شد درست طبقه‌بندی شود
     if (!raw) return EMPTY_CLS;
     if (cache.has(raw)) return cache.get(raw);
     const n = flat(raw), hit = CATS.find(c => c[0].test(n)), w = RE_W.test(n), m = RE_M.test(n);
@@ -61,15 +52,13 @@
 
   // ---------- وضعیت انبار (شامل موارد در انتظار تایید) ----------
   let base = null, baseT = 0, pend = [], loaded = false;
-  let baseLoading = null;               // جلوگیری از loadBase هم‌زمان
+  let baseLoading = null;
   let full = new Set();
   try { full = new Set(JSON.parse(localStorage.getItem(LS.full) || '[]')); } catch (e) {}
   const saveFull = () => { try { localStorage.setItem(LS.full, JSON.stringify([...full])); } catch (e) {} };
-  // نام کالاهای فایل اکسل که هنوز در جدول products ذخیره نشده‌اند (با تایید ذخیره می‌شوند)
   let stash = new Map(), shop = [];
   const openState = new Map();
 
-  // ذخیره‌ی debounce‌شده تا روی هر اسکن/هر آیتم ایمپورت، JSON.stringify بزرگ اجرا نشود
   let saveT = null;
   const savePendNow = () => {
     try {
@@ -93,13 +82,34 @@
     const m = String(b).slice(0, 8), mm = st.model[m] || (st.model[m] = {});
     const mv = (mm[shelf] || 0) + n; mm[shelf] = mv > 0 ? mv : 0;
   }
+
+  // خواندن از view تجمیعی stock_summary (سریع)؛ اگر نبود، به stockAll برمی‌گردیم
+  async function fetchSummary() {
+    try {
+      const all = []; let from = 0;
+      while (true) {
+        const { data, error } = await db.from('stock_summary').select('shelf,barcode,n').range(from, from + 999);
+        if (error) throw error;
+        all.push(...(data || []));
+        if (!data || data.length < 1000) break;
+        from += 1000;
+      }
+      return all;
+    } catch (_) { return null; }
+  }
+
   async function loadBase() {
     if (base && Date.now() - baseT < 60000) return;
-    const rows = await stockAll(), st = newState();
-    rows.forEach(r => add(st, String(r.barcode), r.shelf, 1));
+    const rows = await fetchSummary();
+    const st = newState();
+    if (rows) {
+      rows.forEach(r => add(st, String(r.barcode), r.shelf, +r.n || 1));
+    } else {
+      const fullRows = await stockAll();
+      fullRows.forEach(r => add(st, String(r.barcode), r.shelf, 1));
+    }
     pend.forEach(p => add(st, p.b, p.shelf, p.q));
     base = st; baseT = Date.now();
-    // اگر چیزی در انتظار بود، پیشنهادها را با base تازه دوباره رندر کن
     if (pend.length && typeof render === 'function') render();
   }
 
@@ -115,7 +125,6 @@
   }
   function suggest(c, barcode) {
     const st = base || newState();
-    // ۱) همان مدل
     const at = st.model[String(barcode).slice(0, 8)];
     if (at) {
       const best = Object.entries(at).filter(([s, n]) => n > 0 && !full.has(s)).sort((a, b) => b[1] - a[1])[0];
@@ -125,14 +134,11 @@
     const zone = zoneShelves(c.gender); if (!zone.length) return { shelf: '', why: 'nozone' };
     const cap = capN(), sh = x => st.sh[x];
     const open = zone.filter(x => !full.has(x) && !(cap && ((sh(x) && sh(x).n) || 0) >= cap));
-    // ۲) هم‌دسته (حداقل نصف قفسه از همین دسته)
     const share = x => ((sh(x) && sh(x).g[c.key]) || 0) / Math.max(1, (sh(x) && sh(x).n) || 1);
     const same = open.filter(x => share(x) >= .5).sort((a, b) => share(b) - share(a));
     if (same.length) return { shelf: same[0], why: 'cat' };
-    // ۳) قفسه‌ی خالی: بالاتنه از اول، پایین‌تنه از آخر
     const empty = open.filter(x => !(sh(x) && sh(x).n > 0));
     if (empty.length) return { shelf: c.type === 'bottom' ? empty[empty.length - 1] : empty[0], why: 'empty' };
-    // ۴) هم‌نوع
     if (c.type) {
       const t = open.filter(x => kindOf(sh(x)) === c.type).sort((a, b) => sh(a).n - sh(b).n);
       if (t.length) return { shelf: t[0], why: 'type' };
@@ -163,13 +169,9 @@
     return it;
   }
 
-  // اسکن یک کد در حالت آدرس‌دهی خودکار.
-  // مهم: فقط بار اول (اگر base هنوز ساخته نشده) منتظر می‌مانیم؛ در غیر این صورت
-  // رفرش base در پس‌زمینه انجام می‌شود تا اسکن هرگز بلاک نشود.
   async function queueItem(code) {
     if (!autoOn()) return;
     ensureLoaded();
-
     if (!base) {
       try { await loadBase(); } catch (e) { return msg('err', t('errPre') + e.message); }
     } else if (Date.now() - baseT > 60000) {
@@ -177,7 +179,6 @@
         baseLoading = loadBase().catch(() => {}).finally(() => { baseLoading = null; });
       }
     }
-
     const it = enqueue(code, 1);
     savePend(); render();
     const nm = nameOf(code) || code;
@@ -208,7 +209,6 @@
     render(); loadRecent(); if (mode === 'shelves') loadShelves();
   }
 
-  // ذخیره‌ی نام کالاهای فایل در جدول products (بعد از تایید ثبت)
   async function saveNames() {
     const arr = [...stash].map(([code, name]) => ({ code, name }));
     try {
@@ -222,18 +222,13 @@
 
   // ---------- ورود اکسل شارژ / نیوکالکشن ----------
   const digits = v => String(v == null ? '' : v).replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/\s/g, '');
-  // بارکد اکسل ممکن است صفرهای اولش را از دست داده باشد.
-  // با کمک ستون مدل (۸ رقم اول) و مدل‌های موجود در انبار، طول درست را حدس می‌زنیم.
   function fixCode(b, m) {
     if (!/^\d{11,14}$/.test(b)) return '';
-    // اگر همین بارکد الان در انبار هست، دست‌نخورده برگردان
     if (base && base.model[b.slice(0, 8)]) return b;
-    // اگر ستون مدل داریم و با pad کردن تا ۸ رقم اولش می‌خورد، همان را برگردان
     if (m && m.length === 8 && b.length < 8) {
       const cand = b.padStart(8, '0');
       if (cand.slice(0, 8) === m) return cand;
     }
-    // طول‌های ۱۱ و ۱۲ مشکوک به صفرِ خورده‌شده هستند: با base.model بررسی کن
     if (base) {
       for (const len of [12, 13, 14]) {
         if (len <= b.length) continue;
@@ -241,7 +236,6 @@
         if (base.model[cand.slice(0, 8)]) return cand;
       }
     }
-    // اگر ستون مدل داریم، بارکد را طوری pad کن که ۸ رقم اولش با مدل بخورد
     if (m && m.length === 8) {
       const need = 8 - b.length;
       if (need > 0) {
@@ -249,7 +243,6 @@
         if (cand.slice(0, 8) === m) return cand;
       }
     }
-    // پیش‌فرض: ۱۱ رقمی را ۱۳ رقمی کن (رایج‌ترین حالت EAN-13)
     if (b.length === 11) return b.padStart(13, '0');
     return b;
   }
@@ -258,7 +251,6 @@
     const info = $('autoInfo'); info.textContent = 'در حال خواندن فایل...';
     try {
       const rows = await readRows(f);
-      // سرستون‌ها: فقط برای «نام» و «تعداد»؛ ستون‌های بارکد و مدل از روی محتوا تشخیص داده می‌شوند
       let hi = -1, cn = -1, cq = -1;
       for (let i = 0; i < Math.min(rows.length, 15); i++) {
         const r = rows[i].map(cell), n = r.findIndex(x => /نام|name|محصول|product|کالا|شرح|عنوان|title|description|توضیح/i.test(x));
@@ -284,9 +276,7 @@
         items.set(b, (items.get(b) || 0) + q);
       });
       if (!items.size) { info.textContent = 'ردیف معتبری پیدا نشد.'; return; }
-      // کالاهای هم‌دسته پشت‌سرهم پیشنهاد می‌شوند تا کنار هم بنشینند
       const list = [...items].sort((a, b) => classify(a[0]).key.localeCompare(classify(b[0]).key) || a[0].localeCompare(b[0]));
-      // در حلقه savePend/render صدا نزن — فقط یک بار در انتها
       list.forEach(([b, q]) => enqueue(b, q));
       savePend(); render();
       const total = list.reduce((a, x) => a + x[1], 0), un = pend.filter(p => !p.shelf).length;
@@ -330,7 +320,6 @@
     const c = classify(p.b), hay = flat(nameOf(p.b)) + ' ' + flat(c.label);
     return toks.some(tk => { const d = digits(tk); return /^\d+$/.test(d) ? p.b.includes(d) : hay.includes(flat(tk)); });
   }
-  // مدل‌هایی که به فروشگاه می‌روند: از لیست انبار برداشته می‌شوند و در لیست «فروشگاه» (و خروجی اکسل) می‌مانند
   function toShop(items) {
     items.forEach(it => {
       if (base) add(base, it.b, it.shelf, -it.q);
@@ -360,7 +349,7 @@
     msg('ok', `خروجی اکسل ساخته شد (${rows.length} ردیف انبار، ${shop.length} مورد فروشگاه)`);
   }
 
-  // رندر با throttle تا چند بار پشت‌سرهم در یک فریم اجرا نشود
+  // رندر با throttle
   let renderT = null;
   function renderNow() {
     const fl = [...full].filter(x => ALL.includes(x));
@@ -377,16 +366,19 @@
     view.forEach(p => (groups[p.shelf] = groups[p.shelf] || []).push(p));
     const order = Object.keys(groups).sort((a, b) => (a === '' ? -1 : b === '' ? 1 : ALL.indexOf(a) - ALL.indexOf(b)));
     const opts = sel => '<option value="">—</option>' + ALL.map(x => `<option value="${esc(x)}" ${x === sel ? 'selected' : ''}>${esc(x)}${full.has(x) ? ' • پر' : ''}</option>`).join('');
+    const MAX_ROWS = 50;
     const html = order.map(s => {
       const arr = groups[s].sort((a, b) => classify(a.b).key.localeCompare(classify(b.b).key)), n = arr.reduce((a, p) => a + p.q, 0);
+      const shown = arr.slice(0, MAX_ROWS);
+      const more = arr.length > MAX_ROWS ? `<div class="mute" style="font-size:12px;padding:6px 0">... و ${arr.length - MAX_ROWS} مورد دیگر (برای دیدن همه، از جستجو استفاده کنید)</div>` : '';
       return `<div class="agh ${s ? '' : 'no'}"><b>${s ? 'قفسه ' + esc(s) : 'بدون قفسه (انتخاب کنید)'}</b><span class="mute">${n} عدد</span>` +
         (s ? `<button class="abtn" data-a="full" data-s="${esc(s)}">پر است</button>` : '') + `</div>` +
         `<details data-g="${esc(s)}" ${(toks.length || (openState.has(s) ? openState.get(s) : (s === '' || arr.length <= 25))) ? 'open' : ''}><summary class="mute" style="font-size:12px;cursor:pointer">کالاها (${arr.length} نوع)</summary>` +
-        arr.map(p => { const c = classify(p.b);
+        shown.map(p => { const c = classify(p.b);
           const info = [ZONES[c.gender] ? ZONES[c.gender].fa : '؟', TYPE_FA[c.type] || '؟', c.label || '؟'].join(' · ') + ' — ' + (WHY[p.manual ? 'manual' : p.why] || '');
           return `<div class="arow" data-b="${esc(p.b)}">${nmh(p.b)}<small class="mute">${esc(info)}</small>` +
             `<div class="aq"><button data-a="m">−</button><b>${p.q}</b><button data-a="p">+</button></div>` +
-            `<select data-a="sel">${opts(p.shelf)}</select><button class="del" data-a="rm" title="رفت به فروشگاه (حذف از لیست)" aria-label="x">${TRASH}</button></div>`; }).join('') + '</details>';
+            `<select data-a="sel">${opts(p.shelf)}</select><button class="del" data-a="rm" title="رفت به فروشگاه (حذف از لیست)" aria-label="x">${TRASH}</button></div>`; }).join('') + more + '</details>';
     }).join('');
     const head = toks.length ? `<p class="mute" style="font-size:13px;margin:10px 0 0">${view.length} نتیجه از ${pend.length}</p>` +
       `<div class="btnrow" style="margin-top:8px"><button class="gobtn danger" id="autoShopAll">حذف این ${view.length} مدل از لیست (رفت به فروشگاه)</button></div>` : '';
@@ -403,10 +395,21 @@
     if (e.target.id === 'autoCap') { try { localStorage.setItem(LS.cap, String(Math.max(0, parseInt(e.target.value) || 0))); } catch (_) {} return; }
     if (e.target.id === 'autoOn') { try { localStorage.setItem(LS.auto, e.target.checked ? '1' : '0'); } catch (_) {} render(); return; }
     const row = e.target.closest('.arow'), it = row && pend.find(p => p.b === row.dataset.b);
-    if (it && e.target.dataset.a === 'sel') { reassign(it, e.target.value, 'manual', true); savePend(); render(); }
+    if (it && e.target.dataset.a === 'sel') {
+      reassign(it, e.target.value, 'manual', true);
+      savePend();
+      // صبر کن تا منوی select بسته شود، بعد رندر کن
+      const sel = e.target;
+      let tries = 0;
+      const tryRender = () => {
+        if (document.activeElement === sel && tries < 8) { tries++; setTimeout(tryRender, 150); return; }
+        render();
+      };
+      setTimeout(tryRender, 150);
+    }
   });
   panel.addEventListener('click', async e => {
-    if (e.target.closest('input,textarea')) { e.stopPropagation(); return; }   // تا فوکوس از کادر جستجو به کادر اسکن نپرد
+    if (e.target.closest('input,textarea')) { e.stopPropagation(); return; }
     const b = e.target.closest('[data-a],#autoCommit,#autoClear,#autoShopAll,#shopClear,#autoExp'); if (!b) return;
     if (b.id === 'autoExp') return exportList();
     if (b.id === 'autoCommit') return commit();
@@ -445,12 +448,11 @@
   // ---------- اتصال به برنامه ----------
   const _scanIn = window.scanIn;
   window.scanIn = async function (code) {
-    if (!autoOn() || SHELF_LIKE.test(String(code).toUpperCase())) return _scanIn(code);   // قفسه یا حالت دستی: رفتار قبلی
+    if (!autoOn() || SHELF_LIKE.test(String(code).toUpperCase())) return _scanIn(code);
     return queueItem(code);
   };
   const _setMode = setMode;
   setMode = function (m) { _setMode(m); sync(); };
 
-  // بعد از ورود کاربر (و آماده شدن اپ) یک بار پنل را نشان بده
   const iv = setInterval(() => { if (email && !$('app').hidden) { clearInterval(iv); sync(); } }, 400);
 })();
