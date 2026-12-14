@@ -1,4 +1,4 @@
-// ===== آدرس‌دهی خودکار با تایید (smart-shelf.js) — بازنویسی کامل + بهینه‌سازی =====
+// ===== آدرس‌دهی خودکار با تایید (smart-shelf.js) — بازنویسی کامل + بهینه‌سازی + مودال انتخاب قفسه =====
 // بعد از undo.js لود شود (آخرین فایل).
 (function () {
   'use strict';
@@ -294,7 +294,13 @@
 .arow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.08);font-size:13px}
 .arow .nm{flex:1;min-width:140px}.arow .aq{display:flex;gap:6px;align-items:center}
 .arow .aq button,.abtn{border:1px solid var(--edge);background:var(--glass);color:var(--ink);border-radius:10px;font-family:inherit;cursor:pointer;padding:4px 10px}
-.achip{display:inline-block;margin:4px 4px 0 0;padding:3px 10px;border-radius:99px;border:1px solid var(--edge);font-size:12px;cursor:pointer}`;
+.achip{display:inline-block;margin:4px 4px 0 0;padding:3px 10px;border-radius:99px;border:1px solid var(--edge);font-size:12px;cursor:pointer}
+.qd{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.65);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);display:grid;place-items:center;padding:16px}
+.qbox{width:min(100%,460px);max-height:86vh;display:flex;flex-direction:column;background:rgba(14,14,16,.94);border:1px solid rgba(var(--rgb),.7);border-radius:20px;padding:16px;box-shadow:0 20px 50px rgba(0,0,0,.7),0 0 26px var(--glow);animation:pop .25s}
+.qlist{overflow:auto;margin:8px 0}
+.pkbtn{width:100%;padding:6px 4px;text-align:center;font-size:13px}
+.pkbtn.cur{border-color:var(--brand);background:rgba(var(--rgb),.2)}
+.pkbtn.full{opacity:.5}`;
   document.head.appendChild(st);
 
   const panel = document.createElement('div');
@@ -365,7 +371,6 @@
     const groups = {};
     view.forEach(p => (groups[p.shelf] = groups[p.shelf] || []).push(p));
     const order = Object.keys(groups).sort((a, b) => (a === '' ? -1 : b === '' ? 1 : ALL.indexOf(a) - ALL.indexOf(b)));
-    const opts = sel => '<option value="">—</option>' + ALL.map(x => `<option value="${esc(x)}" ${x === sel ? 'selected' : ''}>${esc(x)}${full.has(x) ? ' • پر' : ''}</option>`).join('');
     const MAX_ROWS = 50;
     const html = order.map(s => {
       const arr = groups[s].sort((a, b) => classify(a.b).key.localeCompare(classify(b.b).key)), n = arr.reduce((a, p) => a + p.q, 0);
@@ -378,7 +383,8 @@
           const info = [ZONES[c.gender] ? ZONES[c.gender].fa : '؟', TYPE_FA[c.type] || '؟', c.label || '؟'].join(' · ') + ' — ' + (WHY[p.manual ? 'manual' : p.why] || '');
           return `<div class="arow" data-b="${esc(p.b)}">${nmh(p.b)}<small class="mute">${esc(info)}</small>` +
             `<div class="aq"><button data-a="m">−</button><b>${p.q}</b><button data-a="p">+</button></div>` +
-            `<select data-a="sel">${opts(p.shelf)}</select><button class="del" data-a="rm" title="رفت به فروشگاه (حذف از لیست)" aria-label="x">${TRASH}</button></div>`; }).join('') + more + '</details>';
+            `<button class="abtn" data-a="pick" data-b="${esc(p.b)}">${p.shelf ? 'قفسه ' + esc(p.shelf) : 'انتخاب قفسه'}</button>` +
+            `<button class="del" data-a="rm" title="رفت به فروشگاه (حذف از لیست)" aria-label="x">${TRASH}</button></div>`; }).join('') + more + '</details>';
     }).join('');
     const head = toks.length ? `<p class="mute" style="font-size:13px;margin:10px 0 0">${view.length} نتیجه از ${pend.length}</p>` +
       `<div class="btnrow" style="margin-top:8px"><button class="gobtn danger" id="autoShopAll">حذف این ${view.length} مدل از لیست (رفت به فروشگاه)</button></div>` : '';
@@ -394,19 +400,6 @@
   panel.addEventListener('change', e => {
     if (e.target.id === 'autoCap') { try { localStorage.setItem(LS.cap, String(Math.max(0, parseInt(e.target.value) || 0))); } catch (_) {} return; }
     if (e.target.id === 'autoOn') { try { localStorage.setItem(LS.auto, e.target.checked ? '1' : '0'); } catch (_) {} render(); return; }
-    const row = e.target.closest('.arow'), it = row && pend.find(p => p.b === row.dataset.b);
-    if (it && e.target.dataset.a === 'sel') {
-      reassign(it, e.target.value, 'manual', true);
-      savePend();
-      // صبر کن تا منوی select بسته شود، بعد رندر کن
-      const sel = e.target;
-      let tries = 0;
-      const tryRender = () => {
-        if (document.activeElement === sel && tries < 8) { tries++; setTimeout(tryRender, 150); return; }
-        render();
-      };
-      setTimeout(tryRender, 150);
-    }
   });
   panel.addEventListener('click', async e => {
     if (e.target.closest('input,textarea')) { e.stopPropagation(); return; }
@@ -423,6 +416,24 @@
     const a = b.dataset.a;
     if (a === 'full') { full.add(b.dataset.s); saveFull(); resuggest(b.dataset.s); savePend(); return render(); }
     if (a === 'unfull') { full.delete(b.dataset.s); saveFull(); return render(); }
+    if (a === 'pick') {
+      const it = pend.find(p => p.b === b.dataset.b); if (!it) return;
+      const cur = it.shelf;
+      const w = document.createElement('div');
+      w.className = 'qd';
+      w.innerHTML = `<div class="qbox"><h2>انتخاب قفسه برای ${esc(nameOf(it.b) || it.b)}</h2>
+        <div class="qlist" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:6px;padding:8px 0">` +
+        ALL.map(x => `<button class="abtn pkbtn${x === cur ? ' cur' : ''}${full.has(x) ? ' full' : ''}" data-s="${esc(x)}">${esc(x)}${full.has(x) ? ' •' : ''}</button>`).join('') +
+        `</div><div class="btnrow"><button class="gobtn alt" id="pkNo">${t('cancel')}</button></div></div>`;
+      document.body.appendChild(w);
+      w.addEventListener('click', ev => {
+        const btn = ev.target.closest('button'); if (!btn) return;
+        if (btn.id === 'pkNo' || btn === w) { w.remove(); return; }
+        const s = btn.dataset.s; if (!s) return;
+        reassign(it, s, 'manual', true); savePend(); w.remove(); render();
+      });
+      return;
+    }
     const row = b.closest('.arow'); if (!row) return;
     if (a === 'restore') {
       const s = shop.find(x => x.b === row.dataset.b); if (!s) return;
