@@ -453,3 +453,21 @@
 
   const iv = setInterval(() => { if (email && !$('app').hidden) { clearInterval(iv); sync(); } }, 400);
 })();
+
+// ===== اصلاح انتخاب چندگانه: هر بار فقط از یک بخش =====
+(function () {
+  const AREAS = '#shelfdetail,#lkOut,#dellist,#recentbox';
+  document.addEventListener('change', e => {
+    const c = e.target.closest('.ck'); if (!c) return;
+    const area = c.closest(AREAS); if (!area) return;
+    const here = new Set([...area.querySelectorAll('.ck')].map(x => x.dataset.k));
+    [...sel].forEach(k => { if (!here.has(k)) sel.delete(k); });
+    document.querySelectorAll('.ck').forEach(x => { x.checked = sel.has(x.dataset.k); });
+    renderBulk();
+  });
+  $('bulkAll').onclick = () => {
+    const area = document.querySelector('.ck:checked')?.closest(AREAS); if (!area) return;
+    area.querySelectorAll('.ck').forEach(c => { c.checked = true; sel.add(c.dataset.k); });
+    renderBulk();
+  };
+})();
