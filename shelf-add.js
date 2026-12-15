@@ -24,7 +24,7 @@
       .eq('shelf', shelf)
       .eq('status', 'in_stock');
     if (e1) throw e1;
-    if ((count || 0) + n > 20) {
+    if ((count || 0) + n > 40) {
       if (!confirm(`قفسه ${shelf} الان ${count} عدد دارد. با ${n} عدد جدید، از ۲۰ بیشتر می‌شود. ادامه؟`)) return { action: 'cancel' };
     }
 
