@@ -114,6 +114,12 @@
     return loading;
   }
 
+  // قفسه‌ی J/K که این مدل الان (در انبار یا در لیست انتظار) در آن است؛ وگرنه ''
+  function specialShelfOf(b) {
+    const at = base && base.model && base.model[String(b).slice(0, 8)];
+    return at ? Object.keys(at).find(s => at[s] > 0 && isSpShelf(s)) || '' : '';
+  }
+
   // ---------- پیشنهاد قفسه ----------
   const letterOf = x => String(SHGRP[x] || x[0]).toUpperCase();
   const isSpShelf = x => Object.values(ZONES).some(z => letterOf(x) === z.sp);
@@ -129,12 +135,17 @@
   function suggest(c, barcode, sp) {
     const st = base || { sh: {}, model: {} };
     const at = st.model[String(barcode).slice(0, 8)];
+    // مدلی که یک بار در J/K رفته، همیشه در J/K می‌ماند (حتی اگر قفسه‌اش پر باشد: قفسه‌ی دیگرِ J/K)
+    const spAt = at ? Object.keys(at).find(s => at[s] > 0 && isSpShelf(s)) : '';
+    sp = !!sp || !!spAt;
     if (at) {
-      const best = Object.entries(at).filter(([s, n]) => n > 0 && !full.has(s) && isSpShelf(s) === !!sp).sort((a, b) => b[1] - a[1])[0];
+      const best = Object.entries(at).filter(([s, n]) => n > 0 && !full.has(s) && isSpShelf(s) === sp).sort((a, b) => b[1] - a[1])[0];
       if (best) return { shelf: best[0], why: 'model' };
     }
-    if (!c.gender) return { shelf: '', why: 'unknown' };
-    const zone = zoneShelves(c.gender, sp); if (!zone.length) return { shelf: '', why: 'nozone' };
+    let gender = c.gender;
+    if (!gender && spAt) gender = Object.keys(ZONES).find(g => ZONES[g].sp === letterOf(spAt)) || '';   // J=مردانه، K=زنانه
+    if (!gender) return { shelf: '', why: 'unknown' };
+    const zone = zoneShelves(gender, sp); if (!zone.length) return { shelf: '', why: 'nozone' };
     const cap = capN(), count = x => (st.sh[x] && st.sh[x].n) || 0;
     const open = zone.filter(x => !full.has(x) && !(cap && count(x) >= cap));
     const share = x => ((st.sh[x] && st.sh[x].g[c.key]) || 0) / Math.max(1, count(x));
@@ -162,7 +173,7 @@
   function enqueue(code, q, sp, note, warn) {
     let it = pend.find(p => p.b === code);
     if (it) { it.q += q; if (note) it.note = note; add(base, code, it.shelf, q); return it; }
-    const f = !!sp || RE_SP.test(flat(nameOf(code))) || NS.has(code.slice(0, 8));
+    const f = !!sp || RE_SP.test(flat(nameOf(code))) || NS.has(code.slice(0, 8)) || !!specialShelfOf(code);
     const sg = suggest(classify(code), code, f);
     it = { b: code, q, shelf: '', why: sg.why, manual: false, sp: f, note: note || '', warn: !!warn }; pend.push(it);
     reassign(it, sg.shelf, sg.why, false);
@@ -267,6 +278,8 @@
   function decide(b, q, onFloor) {
     const A = b.slice(0, 8), par = parN();
     if (NS.has(A)) return { fl: 0, wh: q, sp: true, why: 'نات‌شو: فقط انبار' };
+    const spSh = specialShelfOf(b);
+    if (spSh) return { fl: 0, wh: q, sp: true, why: `مدل در قفسه‌ی ویژه ${spSh} است: فقط انبار` };
     if (ovr[A] === 'f') return { fl: q, wh: 0, why: 'ترجیح شما: فروشگاه' };
     if (ovr[A] === 'w') return { fl: 0, wh: q, why: 'ترجیح شما: انبار' };
     if (!BI.art.has(A)) return { fl: q, wh: 0, why: 'مدل جدید (در موجودی شعبه نیست)' };
