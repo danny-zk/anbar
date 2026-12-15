@@ -282,8 +282,9 @@
     if (spSh) return { fl: 0, wh: q, sp: true, why: `مدل در قفسه‌ی ویژه ${spSh} است: فقط انبار` };
     if (ovr[A] === 'f') return { fl: q, wh: 0, why: 'ترجیح شما: فروشگاه' };
     if (ovr[A] === 'w') return { fl: 0, wh: q, why: 'ترجیح شما: انبار' };
-    if (!BI.art.has(A)) return { fl: q, wh: 0, why: 'مدل جدید (در موجودی شعبه نیست)' };
-    if (!onFloor) return { fl: q, wh: 0, why: 'مدل روی فروشگاه نیست' };
+    // مدل جدید یا مدلی که روی فروشگاه نیست: فقط «حداقل هر سایز» به فروشگاه، مازاد به انبار (آدرس‌دهی)
+    if (!BI.art.has(A)) { const fl = Math.min(q, par); return { fl, wh: q - fl, why: `مدل جدید: ${fl} عدد به فروشگاه، مازاد انبار` }; }
+    if (!onFloor) { const fl = Math.min(q, par); return { fl, wh: q - fl, why: `مدل روی فروشگاه نیست: ${fl} عدد به فروشگاه، مازاد انبار` }; }
     const have = floorOf(b), fl = Math.min(q, Math.max(0, par - have)), odd = !BI.bar.has(b);
     return { fl, wh: q - fl, warn: odd,
       why: odd ? `سایز/رنگ تازه از مدلِ موجود؛ سطح فروش ${have} از ${par}` : fl ? `سطح فروش ${have} از ${par}: ${fl} عدد کمبود` : `سطح فروش پر است (${have} از ${par})` };
@@ -459,6 +460,34 @@
   $('autoPar').value = parN();
   $('autoXlIn').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importFile(f); };
 
+  // ---------- پنل جدا برای آیتم‌های فروشگاه (خروجی اکسل مستقل از آدرس‌دهی) ----------
+  const shopPanel = document.createElement('div');
+  shopPanel.className = 'panel'; shopPanel.id = 'shoppanel'; shopPanel.hidden = true;
+  shopPanel.innerHTML = `<h2>آیتم‌های فروشگاه</h2><div class="btnrow"><button class="gobtn alt" id="shopExp" type="button">خروجی اکسل فروشگاه</button></div><div id="shopList"></div>`;
+  panel.insertAdjacentElement('afterend', shopPanel);
+  function exportShop() {
+    if (!shop.length && !pull.length) return msg('err', 'لیستی برای خروجی نیست');
+    const wb = XLSX.utils.book_new();
+    if (shop.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(shop.map(s => {
+      const r = rowOf(s.b, s.q, '', s.why || 'فروشگاه', s.sp); delete r['قفسه']; delete r['نوع']; r['هشدار'] = s.warn ? 'سایز/رنگ تازه' : ''; return r; })), 'ارسال به فروشگاه');
+    if (pull.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(pull.map(x => ({ 'بارکد': x.b, 'نام کالا': nameOf(x.b), 'سایز': sizeOf(x.b), 'تعداد (از انبار بیاورید)': x.q, 'قفسه‌ها': x.shelves }))), 'بیاور از انبار');
+    wb.Workbook = { Views: [{ RTL: true }] };
+    XLSX.writeFile(wb, 'shop-' + new Date().toISOString().slice(0, 10) + '.xlsx');
+    msg('ok', 'خروجی اکسل فروشگاه ساخته شد');
+  }
+  shopPanel.addEventListener('click', async e => {
+    e.stopPropagation();
+    const b = e.target.closest('[data-a],#shopClear,#shopExp'); if (!b) return;
+    if (b.id === 'shopExp') return exportShop();
+    if (b.id === 'shopClear') { if (!confirm('لیست فروشگاه پاک شود؟')) return; shop = []; pull = []; savePend(); return render(); }
+    if (b.dataset.a === 'tog') { openState.set(b.dataset.s, !openState.get(b.dataset.s)); return render(); }
+    if (b.dataset.a === 'restore') {
+      const row = b.closest('.arow'), x = row && shop.find(y => y.b === row.dataset.b); if (!x) return;
+      try { await loadBase(); } catch (_) {}
+      shop.splice(shop.indexOf(x), 1); ovr[x.b.slice(0, 8)] = 'w'; enqueue(x.b, x.q, x.sp); savePend(); render();
+    }
+  });
+
   // ---------- جستجو، فروشگاه، خروجی ----------
   const tokens = q => String(q || '').split(/[\n,;،]+/).map(s => s.trim()).filter(Boolean);
   function matchItem(p, toks) {
@@ -481,7 +510,7 @@
   }
   const ord = s => s ? ALL.indexOf(s) : -1;
   function exportList() {
-    if (!pend.length && !shop.length) return msg('err', 'لیستی برای خروجی نیست');
+    if (!pend.length) return msg('err', 'لیستی برای خروجی نیست');
     const rows = [...pend].sort((a, b) => ord(a.shelf) - ord(b.shelf) || classify(a.b).key.localeCompare(classify(b.b).key) || a.b.localeCompare(b.b))
       .map(p => rowOf(p.b, p.q, p.shelf, (WHY[p.manual ? 'manual' : p.why] || '') + (p.note ? ' | ' + p.note : ''), p.sp));
     const sum = {};
@@ -490,8 +519,6 @@
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'آدرس‌دهی');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sumRows), 'جمع هر قفسه');
-    if (shop.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(shop.map(s => rowOf(s.b, s.q, '', s.why || 'فروشگاه', s.sp))), 'فروشگاه');
-    if (pull.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(pull.map(x => ({ 'بارکد': x.b, 'نام کالا': nameOf(x.b), 'سایز': sizeOf(x.b), 'تعداد (از انبار بیاورید)': x.q, 'قفسه‌ها': x.shelves }))), 'بیاور از انبار');
     wb.Workbook = { Views: [{ RTL: true }] };
     XLSX.writeFile(wb, 'address-' + new Date().toISOString().slice(0, 10) + '.xlsx');
     msg('ok', 'خروجی اکسل ساخته شد');
@@ -523,7 +550,8 @@
     const pullHtml = !pull.length ? '' :
       `<div class="agh"><span class="mute">سایز ناقص روی فروشگاه (از انبار بیاورید): ${pull.length}</span><button type="button" class="abtn" data-a="tog" data-s="__pull">${pullOpen ? 'بستن' : 'نمایش'}</button></div>` +
       (pullOpen ? pull.map(x => `<div class="arow">${nmh(x.b)}<small class="mute">${esc((sizeOf(x.b) ? 'سایز ' + sizeOf(x.b) + ' — ' : '') + x.shelves)}</small><b>${x.q}</b></div>`).join('') : '');
-    const shopHtml = shopHtml0 + pullHtml;
+    $('shopList').innerHTML = shopHtml0 + pullHtml; shopPanel.hidden = panel.hidden || !(shop.length || pull.length);
+    const shopHtml = '';
     const empty = text => { $('autoList').innerHTML = `<p class="mute" style="font-size:13px">${text}</p>` + shopHtml; };
     if (!pend.length) return empty(autoOn() ? 'چیزی در انتظار تایید نیست. اسکن کنید یا فایل اکسل بدهید.' : 'غیرفعال است: اسکن مستقیم در قفسه‌ی انتخاب‌شده ثبت می‌شود.');
     const toks = tokens(query), view = toks.length ? pend.filter(p => matchItem(p, toks)) : pend;
@@ -568,7 +596,7 @@
   });
   panel.addEventListener('click', async e => {
     e.stopPropagation(); // تا کلیک‌ها فوکوس و صفحه را به کادر اسکن نبرند
-    const b = e.target.closest('[data-a],#autoCommit,#autoClear,#autoShopAll,#shopClear,#autoExp'); if (!b) return;
+    const b = e.target.closest('[data-a],#autoCommit,#autoClear,#autoShopAll,#autoExp'); if (!b) return;
     if (b.id === 'autoExp') return exportList();
     if (committing) return;
     if (b.id === 'autoCommit') return commit();
@@ -578,19 +606,13 @@
       if (!v.length || !confirm(`${v.length} مدل از لیست انبار حذف و «رفته به فروشگاه» ثبت شود؟`)) return;
       toShop(v); return render();
     }
-    if (b.id === 'shopClear') { if (!confirm('لیست فروشگاه پاک شود؟')) return; shop = []; savePend(); return render(); }
     const a = b.dataset.a, s = b.dataset.s;
-    if (a === 'tog') { openState.set(s, s.startsWith('__') ? !openState.get(s) : !b.dataset.open); return render(); }
+    if (a === 'tog') { openState.set(s, !b.dataset.open); return render(); }
     if (a === 'more') { limits.set(s, (limits.get(s) || PAGE) + PAGE); return render(); }
     if (a === 'full') { try { await loadBase(); } catch (_) {} full.add(s); saveFull(); resuggest(s); savePend(); return render(); }
     if (a === 'clrovr') { ovr = {}; savePend(); showBr(); return; }
     if (a === 'unfull') { full.delete(s); saveFull(); return render(); }
     const row = b.closest('.arow'); if (!row) return;
-    if (a === 'restore') {
-      try { await loadBase(); } catch (_) {}
-      const x = shop.find(y => y.b === row.dataset.b); if (!x) return;
-      shop.splice(shop.indexOf(x), 1); ovr[x.b.slice(0, 8)] = 'w'; enqueue(x.b, x.q, x.sp); savePend(); return render();
-    }
     const it = pend.find(p => p.b === row.dataset.b); if (!it) return;
     if (a === 'pick') { picking = picking === it.b ? '' : it.b; return render(); }
     if (a === 'set') { reassign(it, s, 'manual', true); picking = ''; openState.set(s, true); msg('ok', `${nameOf(it.b) || it.b} ← قفسه ${s} (هنوز ثبت نشده)`); }
@@ -619,7 +641,7 @@
   }
   function sync() {
     panel.hidden = mode !== 'in';
-    if (panel.hidden) return;
+    if (panel.hidden) { shopPanel.hidden = true; return; }
     ensureLoaded(); render();
     if (email) loadBI().then(render);
     if (email && autoOn()) loadBase().catch(() => {}); // از قبل بارگذاری می‌شود تا اولین اسکن معطل نشود
