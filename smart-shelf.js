@@ -208,12 +208,13 @@
 
   // ---------- ورود اکسل ----------
   const digits = v => String(v == null ? '' : v).replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/\s/g, '');
-  function fixCode(b) { // برگرداندن صفر اولی که اکسل خورده
+  function fixCode(b, m) { // برگرداندن صفر اولی که اکسل خورده (m = مدل ۸ رقمی همان ردیف، اگر در فایل باشد)
     if (!/^\d{11,14}$/.test(b)) return '';
-    if (base && base.model[b.slice(0, 8)]) return b;
-    if (base) for (const len of [12, 13, 14]) {
-      if (len > b.length && base.model[b.padStart(len, '0').slice(0, 8)]) return b.padStart(len, '0');
-    }
+    if (b.length >= 13) return b;
+    const cands = [...new Set([b, b.padStart(12, '0'), b.padStart(13, '0')])];
+    if (m) { const hit = cands.find(c => c.slice(0, 8) === m); if (hit) return hit; }
+    if (b.length === 12 && base && base.model[b.slice(0, 8)]) return b;
+    if (base) { const st = cands.find(c => c.length > b.length && base.model[c.slice(0, 8)]); if (st) return st; }
     return b.length === 11 ? b.padStart(13, '0') : b;
   }
   async function importFile(f) {
@@ -253,7 +254,7 @@
       data.forEach(r => {
         const raw = digits(cell(r[cb] ?? '')), m0 = cm > -1 ? digits(cell(r[cm] ?? '')) : '';
         const m = /^\d{5,8}$/.test(m0) ? m0.padStart(8, '0') : '';
-        const nm = cn > -1 ? cell(r[cn] ?? '') : '', b = fixCode(raw);
+        const nm = cn > -1 ? cell(r[cn] ?? '') : '', b = fixCode(raw, m);
         if (nm) { if (b) setName(b, nm); if (m) setName(m, nm); }
         if (!b) { if (raw || m0) bad++; return; }
         if (b !== raw) fixed++;
