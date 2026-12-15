@@ -16,7 +16,7 @@
   const read = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } };
   const write = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
   const json = (k) => { try { return JSON.parse(read(k, '[]')) || []; } catch (e) { return []; } };
-  const capN = () => Math.max(0, parseInt(read(LS.cap, '40')) || 0);
+  const capN = () => Math.max(0, parseInt(read(LS.cap, '20')) || 0);
   const autoOn = () => read(LS.auto, '1') !== '0';
 
   // ---------- طبقه‌بندی از روی نام کالا ----------
