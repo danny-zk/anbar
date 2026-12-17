@@ -242,10 +242,10 @@
       try {
         const bar = new Map(), art = new Map(); let at = '';
         for (let from = 0; ; from += 1000) {
-          const { data, error } = await db.from('branch_items').select('barcode,article,color,size,gender,subgroup,total_qty,updated_at').order('barcode').range(from, from + 999);
+          const { data, error } = await db.from('branch_items').select('*').order('barcode').range(from, from + 999);
           if (error) throw error;
           data.forEach(r => {
-            r.total_qty = +r.total_qty || 0; bar.set(r.barcode, r);
+            r.total_qty = +r.total_qty || 0; r.sold_qty = +r.sold_qty || 0; bar.set(r.barcode, r);
             if (!art.has(r.article)) art.set(r.article, []);
             art.get(r.article).push(r); if (r.updated_at > at) at = r.updated_at;
           });
@@ -270,12 +270,12 @@
     $('brImp').hidden = !isManager();
   }
   // موجودی روی فروشگاه = «مانده»ی فایل شعبه − آنچه در انبارِ اپ ثبت است (+ آنچه همین الان به فروشگاه رفته)
-  const floorOf = b => {
+  const floorOf = (b, adj = 0) => {
     const r = BI.bar.get(b), w = (base && base.bar && base.bar[b]) || 0, sq = shop.filter(s => s.b === b).reduce((a, s) => a + s.q, 0);
-    return Math.max(0, (r ? r.total_qty : 0) - w) + sq;
+    return Math.max(0, (r ? r.total_qty : 0) - adj - w) + sq;
   };
-  const modelOnFloor = A => (BI.art.get(A) || []).some(r => floorOf(r.barcode) > 0);
-  function decide(b, q, onFloor) {
+  const modelOnFloor = (A, adj) => (BI.art.get(A) || []).some(r => floorOf(r.barcode, adj ? adj(r.barcode) : 0) > 0);
+  function decide(b, q, onFloor, counted) {
     const A = b.slice(0, 8), par = parN();
     if (NS.has(A)) return { fl: 0, wh: q, sp: true, why: 'نات‌شو: فقط انبار' };
     const spSh = specialShelfOf(b);
@@ -285,7 +285,7 @@
     // مدل جدید یا مدلی که روی فروشگاه نیست: فقط «حداقل هر سایز» به فروشگاه، مازاد به انبار (آدرس‌دهی)
     if (!BI.art.has(A)) { const fl = Math.min(q, par); return { fl, wh: q - fl, why: `مدل جدید: ${fl} عدد به فروشگاه، مازاد انبار` }; }
     if (!onFloor) { const fl = Math.min(q, par); return { fl, wh: q - fl, why: `مدل روی فروشگاه نیست: ${fl} عدد به فروشگاه، مازاد انبار` }; }
-    const have = floorOf(b), fl = Math.min(q, Math.max(0, par - have)), odd = !BI.bar.has(b);
+    const have = floorOf(b, counted ? q : 0), fl = Math.min(q, Math.max(0, par - have)), odd = !BI.bar.has(b);
     return { fl, wh: q - fl, warn: odd,
       why: odd ? `سایز/رنگ تازه از مدلِ موجود؛ سطح فروش ${have} از ${par}` : fl ? `سطح فروش ${have} از ${par}: ${fl} عدد کمبود` : `سطح فروش پر است (${have} از ${par})` };
   }
@@ -334,16 +334,19 @@
       const arr = [...map.values()];
       if (!arr.length) { el.textContent = 'ردیف معتبری پیدا نشد.'; return; }
       if (!confirm(`موجودی ${arr.length} بارکد جایگزین موجودی قبلی شعبه شود؟ (بارکدهایی که در فایل نیستند صفر می‌شوند)`)) { el.textContent = ''; return; }
-      const t0 = new Date().toISOString(); let done = 0;
+      const t0 = new Date().toISOString(); let done = 0, soldCol = true; const nFile = arr.length, inFile = new Set(arr.map(x => x.barcode));
+      // فروش تخمینی = کاهش موجودی نسبت به ورود قبلی؛ بارکدی که در فایل جدید نیست یعنی کل موجودی قبلی‌اش فروش رفته
+      arr.forEach(x => { const p = BI.bar.get(x.barcode); x.sold_qty = p ? (p.sold_qty || 0) + Math.max(0, p.total_qty - x.total_qty) : 0; });
+      BI.bar.forEach(p => { if (!inFile.has(p.barcode) && p.total_qty > 0) arr.push({ barcode: p.barcode, article: p.article, color: p.color, size: p.size, gender: p.gender, subgroup: p.subgroup, year: p.year, quarter: p.quarter, total_qty: 0, sold_qty: (p.sold_qty || 0) + p.total_qty }); });
       for (let i = 0; i < arr.length; i += 500) {
-        const chunk = arr.slice(i, i + 500).map(x => ({ ...x, updated_at: t0 }));
-        const { error } = await db.from('branch_items').upsert(chunk, { onConflict: 'branch_id,barcode' });
-        if (error) throw error;
+        const chunk = arr.slice(i, i + 500).map(x => ({ ...x, updated_at: t0 })), up = c => db.from('branch_items').upsert(c, { onConflict: 'branch_id,barcode' });
+        let r = await up(chunk);
+        if (r.error && /sold_qty/.test(r.error.message)) { soldCol = false; r = await up(chunk.map(({ sold_qty, ...o }) => o)); }
+        if (r.error) throw r.error;
         done += chunk.length; el.textContent = `${done} / ${arr.length}`;
       }
-      const z = await db.from('branch_items').update({ total_qty: 0 }).lt('updated_at', t0); if (z.error) throw z.error;
       await loadBI(true); base = null; render();
-      el.textContent = `موجودی ${arr.length} بارکد ذخیره شد. ${fixedN ? 'صفر اول ' + fixedN + ' بارکد برگردانده شد. ' : ''}${bad ? bad + ' ردیف بارکد نامعتبر نادیده گرفته شد.' : ''}`;
+      el.textContent = `موجودی ${nFile} بارکد ذخیره شد. ${soldCol ? '' : 'ستون sold_qty در دیتابیس نیست؛ فروش تخمینی ثبت نشد. '}${fixedN ? 'صفر اول ' + fixedN + ' بارکد برگردانده شد. ' : ''}${bad ? bad + ' ردیف بارکد نامعتبر نادیده گرفته شد.' : ''}`;
     } catch (e) { el.textContent = 'ورود موجودی شعبه انجام نشد: ' + e.message; }
   }
 
@@ -406,10 +409,14 @@
       if (!items.size) { info.textContent = 'ردیف معتبری پیدا نشد.'; return; }
       const list = [...items].sort((a, b) => classify(a[0]).key.localeCompare(classify(b[0]).key) || a[0].localeCompare(b[0]));
       const useBI = BI.n > 0; let toFl = 0, toWh = 0; const touched = new Set(), pre = {};
-      if (useBI) list.forEach(([b]) => { const A = b.slice(0, 8); if (!(A in pre)) pre[A] = modelOnFloor(A); });   // وضعیت قبل از همین فایل
+      // اگر فایل موجودی شعبه بعد از ورود همین بار گرفته شده، تعداد همین فایل را از «مانده» کم می‌کنیم تا دو بار شمرده نشود
+      const fq = new Map(list.map(([b, o]) => [b, o.q])), cmode = $('autoCnt').value;
+      let counted = cmode === '1';
+      if (cmode === 'auto' && useBI) counted = list.filter(([b, o]) => (BI.bar.get(b) || {}).total_qty >= o.q).length >= list.length * 0.7;
+      if (useBI) list.forEach(([b]) => { const A = b.slice(0, 8); if (!(A in pre)) pre[A] = modelOnFloor(A, counted ? (x => fq.get(x) || 0) : 0); });   // وضعیت قبل از همین فایل
       list.forEach(([b, o]) => {
         if (!useBI) { enqueue(b, o.q, o.sp); toWh += o.q; return; }
-        const d = decide(b, o.q, pre[b.slice(0, 8)]); touched.add(b.slice(0, 8));
+        const d = decide(b, o.q, pre[b.slice(0, 8)], counted); touched.add(b.slice(0, 8));
         if (d.fl) { addShop(b, d.fl, d.why, d.warn, o.sp); toFl += d.fl; }
         if (d.wh) { enqueue(b, d.wh, o.sp || d.sp, d.why, d.warn); toWh += d.wh; }
       });
@@ -418,7 +425,7 @@
       if (pull.length) openState.set('__pull', true);
       savePend(); render();
       const total = list.reduce((a, x) => a + x[1].q, 0), un = pend.filter(p => !p.shelf).length, nsp = pend.filter(p => p.sp).length;
-      info.textContent = `${list.length} کالا (${total} عدد) خوانده شد؛ ${useBI ? 'به فروشگاه ' + toFl + ' عدد، به انبار ' + toWh + ' عدد. ' : 'موجودی شعبه وارد نشده؛ همه به انبار. '}${pull.length ? pull.length + ' سایز ناقص روی فروشگاه (از انبار بیاورید). ' : ''}${nsp ? nsp + ' کالای ' + SP_FA + ' (قفسه‌ی ویژه). ' : ''}${un ? un + ' مورد بدون قفسه است. ' : ''}${fixed ? 'صفر اول ' + fixed + ' بارکد برگردانده شد. ' : ''}${bad ? bad + ' ردیف بدون بارکد معتبر نادیده گرفته شد. ' : ''}هنوز چیزی در انبار ثبت نشده.`;
+      info.textContent = `${list.length} کالا (${total} عدد) خوانده شد؛ ${useBI && counted ? '(موجودی شعبه این فایل را از قبل شامل بود) ' : ''}${useBI ? 'به فروشگاه ' + toFl + ' عدد، به انبار ' + toWh + ' عدد. ' : 'موجودی شعبه وارد نشده؛ همه به انبار. '}${pull.length ? pull.length + ' سایز ناقص روی فروشگاه (از انبار بیاورید). ' : ''}${nsp ? nsp + ' کالای ' + SP_FA + ' (قفسه‌ی ویژه). ' : ''}${un ? un + ' مورد بدون قفسه است. ' : ''}${fixed ? 'صفر اول ' + fixed + ' بارکد برگردانده شد. ' : ''}${bad ? bad + ' ردیف بدون بارکد معتبر نادیده گرفته شد. ' : ''}هنوز چیزی در انبار ثبت نشده.`;
     } catch (e) { info.textContent = t('impFail') + e.message; }
   }
 
@@ -448,6 +455,7 @@
     <div class="btnrow" style="margin-top:6px"><button class="gobtn alt" id="brImp" type="button" hidden>ورود موجودی کل شعبه (مدیر)</button></div>
     <input type="file" id="brIn" accept=".xlsx,.xls,.csv" hidden>
     <label class="aut" style="margin-top:8px"><span>حداقل موجودی هر سایز روی فروشگاه:</span><input type="number" id="autoPar" min="0" style="width:72px;margin:0;padding:6px;font-size:15px"></label>
+    <label class="aut" style="margin-top:8px"><span>فایل شارژ در موجودی شعبه:</span><select id="autoCnt"><option value="auto">تشخیص خودکار</option><option value="1">قبلاً حساب شده</option><option value="0">حساب نشده</option></select></label>
     <div id="brOvr" class="mute" style="font-size:12px;margin-top:6px"></div>
     <div id="autoInfo" class="mute" style="font-size:13px;margin-top:6px"></div>
     <input id="autoQ" type="search" dir="auto" autocomplete="off" placeholder="جستجو: نام، بارکد یا مدل (با ، جدا کنید)" style="font-size:15px;text-align:start;margin-top:10px">
@@ -457,7 +465,7 @@
   $('autoXl').onclick = () => $('autoXlIn').click();
   $('brImp').onclick = () => $('brIn').click();
   $('brIn').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importBranch(f); };
-  $('autoPar').value = parN();
+  $('autoPar').value = parN(); $('autoCnt').value = read('anbar_cnt', 'auto');
   $('autoXlIn').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importFile(f); };
 
   // ---------- پنل جدا برای آیتم‌های فروشگاه (خروجی اکسل مستقل از آدرس‌دهی) ----------
@@ -580,7 +588,7 @@
   let renderT = null;
   function render() {
     if (renderT || panel.hidden) return;
-    renderT = requestAnimationFrame(() => { renderT = null; renderNow(); });
+    renderT = requestAnimationFrame(() => { renderT = null; renderNow(); alertsRender(); });
   }
 
   // ---------- رویدادها ----------
@@ -590,6 +598,7 @@
     query = e.target.value; clearTimeout(typeT); typeT = setTimeout(render, 200);
   });
   panel.addEventListener('change', e => {
+    if (e.target.id === 'autoCnt') write('anbar_cnt', e.target.value);
     if (e.target.id === 'autoPar') write(LS.par, String(Math.max(0, parseInt(e.target.value) || 0)));
     if (e.target.id === 'autoCap') write(LS.cap, String(Math.max(0, parseInt(e.target.value) || 0)));
     if (e.target.id === 'autoOn') { write(LS.auto, e.target.checked ? '1' : '0'); render(); }
@@ -641,6 +650,7 @@
   }
   function sync() {
     panel.hidden = mode !== 'in';
+    notifPanel.hidden = panel.hidden;
     if (panel.hidden) { shopPanel.hidden = true; return; }
     ensureLoaded(); render();
     if (email) loadBI().then(render);
@@ -653,6 +663,73 @@
   };
   const _setMode = setMode;
   setMode = function (m) { _setMode(m); sync(); };
+
+  // ---------- مرکز اعلان‌ها ----------
+  const LSN = { ack: 'anbar_ack_', sold: 'anbar_n_sold', low: 'anbar_n_low' };
+  const nSold = () => Math.max(1, parseInt(read(LSN.sold, '3')) || 3), nLow = () => Math.max(0, parseInt(read(LSN.low, '2')) || 0);
+  let ack = new Set(), ackLoaded = false, showAck = false;
+  const notifPanel = document.createElement('div');
+  notifPanel.className = 'panel'; notifPanel.id = 'notifpanel'; notifPanel.hidden = true;
+  notifPanel.innerHTML = `<h2 id="nTitle">اعلان‌ها</h2>
+    <div class="mute" style="font-size:12px;margin-bottom:6px">پرفروش = حداقل <input id="nSold" type="number" min="1" style="width:56px;margin:0 4px;padding:4px;font-size:14px"> فروش تخمینی؛ کم‌موجودی = حداکثر <input id="nLow" type="number" min="0" style="width:56px;margin:0 4px;padding:4px;font-size:14px"> عدد باقی‌مانده از همان رنگ</div>
+    <div id="nList"></div>`;
+  panel.insertAdjacentElement('beforebegin', notifPanel);
+  $('nSold').value = nSold(); $('nLow').value = nLow();
+  const bell = document.createElement('button');
+  bell.id = 'bellBtn'; bell.type = 'button'; bell.textContent = '🔔';
+  bell.style.cssText = 'margin-inline-start:8px;padding:6px 12px;border-radius:10px;border:1px solid var(--edge);background:var(--glass);color:var(--ink);font-family:inherit;font-size:13px;cursor:pointer';
+  const hdr = document.querySelector('header'); if (hdr) hdr.appendChild(bell);
+  bell.onclick = () => { setMode('in'); setTimeout(() => notifPanel.scrollIntoView({ behavior: 'smooth' }), 80); };
+
+  const artLabel = a => { const r = (BI.art.get(a) || [])[0], n = r ? String(nameOf(r.barcode) || '').split('-')[0].trim() : ''; return (n ? n + ' ' : '') + a; };
+  function computeAlerts() {
+    const out = [], A = (type, level, key, title, detail) => out.push({ type, level, key, title, detail });
+    if (!BI.n) { A('stale', 'hi', 'nobi', 'موجودی شعبه وارد نشده', 'بدون فایل موجودی شعبه، تصمیم فروشگاه/انبار و بیشتر اعلان‌ها کار نمی‌کند.'); }
+    else { const d = Math.floor((Date.now() - new Date(BI.at)) / 864e5); if (d >= 2) A('stale', 'mid', 'stale|' + d, 'موجودی شعبه قدیمی است', d + ' روز از آخرین ورود فایل موجودی گذشته؛ اعلان‌ها ممکن است دقیق نباشند.'); }
+    const ns = pend.filter(p => !p.shelf).length, wn = pend.filter(p => p.warn).length, pq = pend.reduce((s, p) => s + p.q, 0);
+    if (ns) A('pend', 'mid', 'noshelf|' + ns, ns + ' کالا در لیست آدرس‌دهی قفسه ندارد', 'قفسه را دستی انتخاب کنید.');
+    if (wn) A('pend', 'lo', 'warn|' + wn, wn + ' ردیف سایز/رنگ تازه از مدلِ موجود', 'بررسی کنید بارکد و سایز درست باشد.');
+    if (pq) A('pend', 'lo', 'pend|' + pq, pq + ' عدد در انتظار تایید و ثبت در انبار است', '');
+    if (!BI.n || !base) return out;
+    const cap = capN(); if (cap) Object.entries(base.sh).forEach(([s, v]) => { if (v.n >= cap) A('shelf', 'lo', 'cap|' + s + '|' + v.n, 'قفسه ' + s + ' ظرفیت پر شده', v.n + ' عدد (ظرفیت ' + cap + ')'); });
+    const by = {}; buildPull(new Set(BI.art.keys())).forEach(x => { const a = (biOf(x.b) || {}).article || x.b.slice(0, 8); (by[a] = by[a] || []).push(x); });
+    Object.entries(by).forEach(([a, xs]) => A('short', 'mid', 'short|' + a + '|' + xs.map(x => x.b + x.q).join(), 'سایز ناقص روی فروشگاه: ' + artLabel(a), 'از انبار بیاورید: ' + xs.map(x => (sizeOf(x.b) || x.b.slice(-3)) + ' ×' + x.q + (x.shelves ? ' (' + x.shelves + ')' : '')).join(' | ')));
+    BI.art.forEach((rows, a) => {
+      if (NS.has(a) || !modelOnFloor(a)) return;
+      const cols = {}; rows.forEach(r => (cols[r.color || ''] = cols[r.color || ''] || []).push(r));
+      Object.entries(cols).forEach(([col, rs]) => {
+        const stock = rs.reduce((s, r) => s + r.total_qty, 0), sold = rs.reduce((s, r) => s + (r.sold_qty || 0), 0);
+        const gone = rs.filter(r => r.total_qty <= 0 && r.size).map(r => r.size), id = artLabel(a) + (col ? ' · ' + col : '');
+        if (sold >= nSold() && stock <= nLow()) A('best', 'hi', 'best|' + a + '|' + col + '|' + stock, 'پرفروش رو به اتمام: ' + id, `فروش تخمینی ${sold} عدد، موجودی کل ${stock} عدد` + (gone.length ? ' · سایز تمام‌شده: ' + gone.join('، ') : ''));
+        else if (gone.length && stock > 0) A('gone', 'lo', 'gone|' + a + '|' + col + '|' + gone.join(), 'سایز تمام‌شده: ' + id, 'سایز ' + gone.join('، ') + ' موجود نیست (سایزهای دیگر: ' + stock + ' عدد)');
+      });
+    });
+    return out;
+  }
+  function alertsRender() {
+    if (!ackLoaded && email) { ack = new Set(json(LSN.ack + email)); ackLoaded = true; }
+    let all; try { all = computeAlerts(); } catch (e) { console.warn('[alerts]', e); all = []; }
+    const live = all.filter(a => !ack.has(a.key)), hid = all.length - live.length, rank = { hi: 0, mid: 1, lo: 2 }, col = { hi: '#ff6b6b', mid: '#f0a030', lo: '#8aa0b0' };
+    const shown = (showAck ? all : live).sort((a, b) => rank[a.level] - rank[b.level]), lim = limits.get('__n') || 12;
+    bell.textContent = '🔔' + (live.length ? ' ' + live.length : ''); bell.style.borderColor = live.some(a => a.level === 'hi') ? '#ff6b6b' : '';
+    $('nTitle').textContent = `اعلان‌ها (${live.length})`;
+    $('nList').innerHTML = (shown.slice(0, lim).map(a => `<div class="arow" data-k="${esc(a.key)}"><span style="color:${col[a.level]}">●</span><span class="nm"><span>${esc(a.title)}</span><small class="mute">${esc(a.detail)}</small></span>${ack.has(a.key) ? '' : '<button type="button" class="abtn" data-n="ack">✓ دیدم</button>'}</div>`).join('')
+        || '<p class="mute" style="font-size:13px">اعلان فعالی نیست.</p>') +
+      (shown.length > lim ? `<button type="button" class="abtn" data-n="more" style="width:100%;margin-top:6px">نمایش بیشتر (${shown.length - lim})</button>` : '') +
+      (hid ? `<button type="button" class="abtn" data-n="all" style="margin-top:6px">${showAck ? 'پنهان‌کردن دیده‌شده‌ها' : 'نمایش دیده‌شده‌ها (' + hid + ')'}</button>` : '');
+  }
+  notifPanel.addEventListener('click', e => {
+    e.stopPropagation(); const b = e.target.closest('[data-n]'); if (!b) return; const n = b.dataset.n;
+    if (n === 'ack') { ack.add(b.closest('.arow').dataset.k); write(LSN.ack + email, JSON.stringify([...ack])); }
+    else if (n === 'more') limits.set('__n', (limits.get('__n') || 12) + 12);
+    else if (n === 'all') showAck = !showAck;
+    alertsRender();
+  });
+  notifPanel.addEventListener('change', e => {
+    if (e.target.id === 'nSold') write(LSN.sold, String(Math.max(1, parseInt(e.target.value) || 3)));
+    if (e.target.id === 'nLow') write(LSN.low, String(Math.max(0, parseInt(e.target.value) || 0)));
+    alertsRender();
+  });
 
   const iv = setInterval(() => { if (email && !$('app').hidden) { clearInterval(iv); sync(); } }, 400);
 })();
