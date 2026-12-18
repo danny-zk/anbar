@@ -267,7 +267,7 @@
       : '<b style="color:#f0a030">موجودی شعبه وارد نشده؛ تصمیم فروشگاه/انبار فعال نیست و همه‌چیز به انبار می‌رود.</b>';
     const n = Object.keys(ovr).length;
     $('brOvr').innerHTML = n ? `ترجیح‌های ذخیره‌شده‌ی شما: ${n} مدل <button type="button" class="abtn" data-a="clrovr">پاک کردن</button>` : '';
-    $('brImp').hidden = !isManager();
+    $('brImp').hidden = !isManager(); $('brGhost').hidden = !isManager();
   }
   // موجودی روی فروشگاه = «مانده»ی فایل شعبه − آنچه در انبارِ اپ ثبت است (+ آنچه همین الان به فروشگاه رفته)
   const floorOf = (b, adj = 0) => {
@@ -345,7 +345,7 @@
         if (r.error) throw r.error;
         done += chunk.length; el.textContent = `${done} / ${arr.length}`;
       }
-      await loadBI(true); base = null; render();
+      await loadBI(true); base = null; render(); openGhosts(true);
       el.textContent = `موجودی ${nFile} بارکد ذخیره شد. ${soldCol ? '' : 'ستون sold_qty در دیتابیس نیست؛ فروش تخمینی ثبت نشد. '}${fixedN ? 'صفر اول ' + fixedN + ' بارکد برگردانده شد. ' : ''}${bad ? bad + ' ردیف بارکد نامعتبر نادیده گرفته شد.' : ''}`;
     } catch (e) { el.textContent = 'ورود موجودی شعبه انجام نشد: ' + e.message; }
   }
@@ -452,7 +452,7 @@
     <label class="aut" style="margin-top:8px"><span>ظرفیت تقریبی هر قفسه (۰ = بدون محدودیت):</span><input type="number" id="autoCap" min="0" style="width:72px;margin:0;padding:6px;font-size:15px"></label>
     <input type="file" id="autoXlIn" accept=".xlsx,.xls,.csv" hidden>
     <div id="brStat" class="mute" style="font-size:13px;margin-top:10px"></div>
-    <div class="btnrow" style="margin-top:6px"><button class="gobtn alt" id="brImp" type="button" hidden>ورود موجودی کل شعبه (مدیر)</button></div>
+    <div class="btnrow" style="margin-top:6px"><button class="gobtn alt" id="brImp" type="button" hidden>ورود موجودی کل شعبه (مدیر)</button><button class="gobtn alt" id="brGhost" type="button" hidden>مغایرت موجودی با آدرس‌های انبار (مدیر)</button></div>
     <input type="file" id="brIn" accept=".xlsx,.xls,.csv" hidden>
     <label class="aut" style="margin-top:8px"><span>حداقل موجودی هر سایز روی فروشگاه:</span><input type="number" id="autoPar" min="0" style="width:72px;margin:0;padding:6px;font-size:15px"></label>
     <label class="aut" style="margin-top:8px"><span>فایل شارژ در موجودی شعبه:</span><select id="autoCnt"><option value="auto">تشخیص خودکار</option><option value="1">قبلاً حساب شده</option><option value="0">حساب نشده</option></select></label>
@@ -464,6 +464,7 @@
   $('autoOn').checked = autoOn(); $('autoCap').value = capN();
   $('autoXl').onclick = () => $('autoXlIn').click();
   $('brImp').onclick = () => $('brIn').click();
+  $('brGhost').onclick = () => openGhosts(false);
   $('brIn').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importBranch(f); };
   $('autoPar').value = parN(); $('autoCnt').value = read('anbar_cnt', 'auto');
   $('autoXlIn').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importFile(f); };
@@ -650,7 +651,7 @@
   }
   function sync() {
     panel.hidden = mode !== 'in';
-    notifPanel.hidden = panel.hidden;
+    notifPanel.hidden = panel.hidden; if (panel.hidden) ghostPanel.hidden = true;
     if (panel.hidden) { shopPanel.hidden = true; return; }
     ensureLoaded(); render();
     if (email) loadBI().then(render);
@@ -663,6 +664,72 @@
   };
   const _setMode = setMode;
   setMode = function (m) { _setMode(m); sync(); };
+
+  // ---------- مغایرت موجودی شعبه با آدرس‌های انبار ----------
+  // zero = در موجودی شعبه صفر (یا نیست) ولی هنوز آدرس دارد؛ less = تعدادِ ثبت‌شده در انبار از موجودی کل شعبه بیشتر است (اضافه‌ی انبار)
+  const nz = b => String(b).replace(/^0+/, '');
+  function ghostList() {
+    if (!BI.n || !base || !base.bar) return [];
+    const have = new Map(); BI.bar.forEach(r => { const k = nz(r.barcode); have.set(k, (have.get(k) || 0) + r.total_qty); });
+    const firstShelf = b => { const at = (base.at || {})[b]; return at ? Object.keys(at)[0] : ''; };
+    const out = [];
+    Object.entries(base.bar).forEach(([b, n]) => {
+      const total = have.get(nz(b)) || 0;
+      if (n > 0 && n > total) out.push({ b, n, total, del: n - total, kind: total ? 'less' : 'zero', on: false,
+        shelves: Object.entries((base.at || {})[b] || {}).map(([s, k]) => s + '×' + k).join('، ') });
+    });
+    return out.sort((x, y) => ord(firstShelf(x.b)) - ord(firstShelf(y.b)) || x.b.localeCompare(y.b));
+  }
+  const ghostPanel = document.createElement('div');
+  ghostPanel.className = 'panel'; ghostPanel.id = 'ghostpanel'; ghostPanel.hidden = true;
+  panel.insertAdjacentElement('beforebegin', ghostPanel);
+  let ghosts = [];
+  const ghostOn = () => ghosts.slice(0, 200).forEach(g => { g.on = true; });
+  async function openGhosts(auto) {
+    if (!isManager()) { if (!auto) msg('err', 'فقط مدیر می‌تواند این بخش را ببیند.'); return; }
+    baseT = 0; try { await loadBase(); } catch (e) { return msg('err', t('errPre') + e.message); }
+    ghosts = ghostList(); ghostOn();
+    if (!ghosts.length) { ghostPanel.hidden = true; if (!auto) msg('ok', 'مغایرتی بین موجودی شعبه و آدرس‌های انبار نیست.'); return; }
+    drawGhosts(); ghostPanel.hidden = panel.hidden; if (!ghostPanel.hidden) ghostPanel.scrollIntoView({ behavior: 'smooth' });
+  }
+  function drawGhosts() {
+    const tot = ghosts.reduce((a, g) => a + g.del, 0), picked = ghosts.filter(g => g.on), pn = picked.reduce((a, g) => a + g.del, 0);
+    ghostPanel.innerHTML = `<h2>مغایرت با موجودی شعبه: ${ghosts.length} بارکد (${tot} عدد اضافه در انبار)</h2>
+      <p class="mute" style="font-size:12px">«صفرشده»: در موجودی شعبه نیست ولی در انبار آدرس دارد (همه حذف می‌شود). «اضافه»: انبار از کل موجودی شعبه بیشتر ثبت دارد (فقط مقدار اضافه حذف می‌شود، از قدیمی‌ترین ثبت‌ها). قبل از حذف، لیست را بررسی کنید.${ghosts.length > 200 ? ' ۲۰۰ مورد اول نمایش داده می‌شود؛ بعد از حذف دوباره بررسی کنید.' : ''}</p>
+      <div class="btnrow"><button type="button" class="gobtn danger" data-g="del" ${picked.length ? '' : 'disabled'}>حذف ${picked.length} بارکد (${pn} عدد)</button><button type="button" class="gobtn alt" data-g="all">انتخاب همه / هیچ</button><button type="button" class="gobtn alt" data-g="close">بستن</button></div>` +
+      ghosts.slice(0, 200).map((g, i) => `<label class="arow"><input type="checkbox" data-i="${i}" ${g.on ? 'checked' : ''} style="width:20px;height:20px;margin:0;padding:0;flex:none">${nmh(g.b)}<small class="mute">${esc(g.shelves)} — ${g.kind === 'zero' ? 'صفرشده' : 'انبار ' + g.n + ' · شعبه ' + g.total}</small><b>−${g.del}</b></label>`).join('');
+  }
+  ghostPanel.addEventListener('change', e => { const c = e.target.closest('input[data-i]'); if (!c) return; ghosts[+c.dataset.i].on = c.checked; drawGhosts(); });
+  ghostPanel.addEventListener('click', async e => {
+    e.stopPropagation(); const b = e.target.closest('[data-g]'); if (!b) return; const a = b.dataset.g;
+    if (a === 'close') { ghostPanel.hidden = true; return; }
+    if (a === 'all') { const on = !ghosts.slice(0, 200).every(g => g.on); ghosts.slice(0, 200).forEach(g => { g.on = on; }); return drawGhosts(); }
+    const sel = ghosts.filter(g => g.on); if (a !== 'del' || !sel.length || !isManager()) return;
+    const n = sel.reduce((s, g) => s + g.del, 0);
+    if (!confirm(`${n} عدد از ${sel.length} بارکد برای همیشه از انبار حذف شود؟`)) return;
+    if (sel.length > Object.keys(base.bar).length * 0.3 && !confirm('تعداد زیادی از انبار حذف می‌شود. مطمئنید فایل موجودی شعبه کامل بود؟')) return;
+    b.disabled = true; let done = 0; const backup = [], keep = r => backup.push({ barcode: r.barcode, shelf: r.shelf });
+    try {
+      const zero = sel.filter(g => g.kind === 'zero');
+      for (let i = 0; i < zero.length; i += 40) {
+        const { data, error } = await db.from('units').delete().in('barcode', zero.slice(i, i + 40).map(g => g.b)).eq('status', 'in_stock').select('barcode,shelf');
+        if (error) throw error; (data || []).forEach(keep); done += (data || []).length;
+      }
+      for (const g of sel.filter(g => g.kind === 'less')) {
+        const q = await db.from('units').select('id').eq('barcode', g.b).eq('status', 'in_stock').order('created_at').limit(g.del);
+        if (q.error) throw q.error; const ids = (q.data || []).map(r => r.id); if (!ids.length) continue;
+        const d = await db.from('units').delete().in('id', ids).select('barcode,shelf');
+        if (d.error) throw d.error; (d.data || []).forEach(keep); done += (d.data || []).length;
+      }
+    } catch (err) { msg('err', t('errPre') + err.message); }
+    if (!done) { drawGhosts(); return msg('err', t('delDenied')); }
+    if (typeof pushUndo === 'function') pushUndo(`حذف ${done} واحد مغایر با موجودی شعبه`, async () => { for (let i = 0; i < backup.length; i += 500) { const r = await db.from('units').insert(backup.slice(i, i + 500)); if (r.error) throw r.error; } });
+    msg('ok', t('delDone', { n: done })); loadRecent(); if (mode === 'shelves') loadShelves();
+    baseT = 0; try { await loadBase(); } catch (_) {}
+    ghosts = ghostList(); ghostOn();
+    if (ghosts.length) drawGhosts(); else ghostPanel.hidden = true;
+    render();
+  });
 
   // ---------- مرکز اعلان‌ها ----------
   const LSN = { ack: 'anbar_ack_', sold: 'anbar_n_sold', low: 'anbar_n_low' };
@@ -691,6 +758,7 @@
     if (wn) A('pend', 'lo', 'warn|' + wn, wn + ' ردیف سایز/رنگ تازه از مدلِ موجود', 'بررسی کنید بارکد و سایز درست باشد.');
     if (pq) A('pend', 'lo', 'pend|' + pq, pq + ' عدد در انتظار تایید و ثبت در انبار است', '');
     if (!BI.n || !base) return out;
+    const gh = ghostList(); if (gh.length) A('ghost', 'mid', 'ghost|' + gh.length + '|' + gh.reduce((a, g) => a + g.del, 0), gh.length + ' بارکد در انبار با موجودی شعبه نمی‌خواند', gh.reduce((a, g) => a + g.del, 0) + ' عدد اضافه (صفرشده یا بیشتر از موجودی شعبه). مدیر از «مغایرت موجودی با آدرس‌های انبار» می‌تواند پاکشان کند.');
     const cap = capN(); if (cap) Object.entries(base.sh).forEach(([s, v]) => { if (v.n >= cap) A('shelf', 'lo', 'cap|' + s + '|' + v.n, 'قفسه ' + s + ' ظرفیت پر شده', v.n + ' عدد (ظرفیت ' + cap + ')'); });
     const by = {}; buildPull(new Set(BI.art.keys())).forEach(x => { const a = (biOf(x.b) || {}).article || x.b.slice(0, 8); (by[a] = by[a] || []).push(x); });
     Object.entries(by).forEach(([a, xs]) => A('short', 'mid', 'short|' + a + '|' + xs.map(x => x.b + x.q).join(), 'سایز ناقص روی فروشگاه: ' + artLabel(a), 'از انبار بیاورید: ' + xs.map(x => (sizeOf(x.b) || x.b.slice(-3)) + ' ×' + x.q + (x.shelves ? ' (' + x.shelves + ')' : '')).join(' | ')));
