@@ -750,7 +750,7 @@
 
   const artLabel = a => { const r = (BI.art.get(a) || [])[0], n = r ? String(nameOf(r.barcode) || '').split('-')[0].trim() : ''; return (n ? n + ' ' : '') + a; };
   function computeAlerts() {
-    const out = [], A = (type, level, key, title, detail) => out.push({ type, level, key, title, detail });
+    const out = [], A = (type, level, key, title, detail, b) => out.push({ type, level, key, title, detail, b });
     if (!BI.n) { A('stale', 'hi', 'nobi', 'موجودی شعبه وارد نشده', 'بدون فایل موجودی شعبه، تصمیم فروشگاه/انبار و بیشتر اعلان‌ها کار نمی‌کند.'); }
     else { const d = Math.floor((Date.now() - new Date(BI.at)) / 864e5); if (d >= 2) A('stale', 'mid', 'stale|' + d, 'موجودی شعبه قدیمی است', d + ' روز از آخرین ورود فایل موجودی گذشته؛ اعلان‌ها ممکن است دقیق نباشند.'); }
     const ns = pend.filter(p => !p.shelf).length, wn = pend.filter(p => p.warn).length, pq = pend.reduce((s, p) => s + p.q, 0);
@@ -760,16 +760,17 @@
     if (!BI.n || !base) return out;
     const gh = ghostList(); if (gh.length) A('ghost', 'mid', 'ghost|' + gh.length + '|' + gh.reduce((a, g) => a + g.del, 0), gh.length + ' بارکد در انبار با موجودی شعبه نمی‌خواند', gh.reduce((a, g) => a + g.del, 0) + ' عدد اضافه (صفرشده یا بیشتر از موجودی شعبه). مدیر از «مغایرت موجودی با آدرس‌های انبار» می‌تواند پاکشان کند.');
     const cap = capN(); if (cap) Object.entries(base.sh).forEach(([s, v]) => { if (v.n >= cap) A('shelf', 'lo', 'cap|' + s + '|' + v.n, 'قفسه ' + s + ' ظرفیت پر شده', v.n + ' عدد (ظرفیت ' + cap + ')'); });
-    const by = {}; buildPull(new Set(BI.art.keys())).forEach(x => { const a = (biOf(x.b) || {}).article || x.b.slice(0, 8); (by[a] = by[a] || []).push(x); });
-    Object.entries(by).forEach(([a, xs]) => A('short', 'mid', 'short|' + a + '|' + xs.map(x => x.b + x.q).join(), 'سایز ناقص روی فروشگاه: ' + artLabel(a), 'از انبار بیاورید: ' + xs.map(x => (sizeOf(x.b) || x.b.slice(-3)) + ' ×' + x.q + (x.shelves ? ' (' + x.shelves + ')' : '')).join(' | ')));
+    buildPull(new Set(BI.art.keys())).forEach(x => A('short', 'mid', 'short|' + x.b + '|' + x.q,
+      'سایز ناقص روی فروشگاه: ' + (nameOf(x.b) || artLabel((biOf(x.b) || {}).article || x.b.slice(0, 8)) + (sizeOf(x.b) ? ' · سایز ' + sizeOf(x.b) : '')),
+      'از انبار بیاورید: ' + x.q + ' عدد' + (x.shelves ? ' (' + x.shelves + ')' : ''), x.b));
     BI.art.forEach((rows, a) => {
       if (NS.has(a) || !modelOnFloor(a)) return;
       const cols = {}; rows.forEach(r => (cols[r.color || ''] = cols[r.color || ''] || []).push(r));
       Object.entries(cols).forEach(([col, rs]) => {
         const stock = rs.reduce((s, r) => s + r.total_qty, 0), sold = rs.reduce((s, r) => s + (r.sold_qty || 0), 0);
-        const gone = rs.filter(r => r.total_qty <= 0 && r.size).map(r => r.size), id = artLabel(a) + (col ? ' · ' + col : '');
+        const goneR = rs.filter(r => r.total_qty <= 0 && r.size), gone = goneR.map(r => r.size), id = artLabel(a) + (col ? ' · ' + col : '');
         if (sold >= nSold() && stock <= nLow()) A('best', 'hi', 'best|' + a + '|' + col + '|' + stock, 'پرفروش رو به اتمام: ' + id, `فروش تخمینی ${sold} عدد، موجودی کل ${stock} عدد` + (gone.length ? ' · سایز تمام‌شده: ' + gone.join('، ') : ''));
-        else if (gone.length && stock > 0) A('gone', 'lo', 'gone|' + a + '|' + col + '|' + gone.join(), 'سایز تمام‌شده: ' + id, 'سایز ' + gone.join('، ') + ' موجود نیست (سایزهای دیگر: ' + stock + ' عدد)');
+        else if (gone.length && stock > 0) goneR.forEach(r => A('gone', 'lo', 'gone|' + r.barcode, 'سایز تمام‌شده: ' + (nameOf(r.barcode) || id + ' · ' + r.size), 'این بارکد موجود نیست؛ سایزهای دیگر همین رنگ: ' + stock + ' عدد', r.barcode));
       });
     });
     return out;
@@ -781,7 +782,7 @@
     const shown = (showAck ? all : live).sort((a, b) => rank[a.level] - rank[b.level]), lim = limits.get('__n') || 12;
     bell.textContent = '🔔' + (live.length ? ' ' + live.length : ''); bell.style.borderColor = live.some(a => a.level === 'hi') ? '#ff6b6b' : '';
     $('nTitle').textContent = `اعلان‌ها (${live.length})`;
-    $('nList').innerHTML = (shown.slice(0, lim).map(a => `<div class="arow" data-k="${esc(a.key)}"><span style="color:${col[a.level]}">●</span><span class="nm"><span>${esc(a.title)}</span><small class="mute">${esc(a.detail)}</small></span>${ack.has(a.key) ? '' : '<button type="button" class="abtn" data-n="ack">✓ دیدم</button>'}</div>`).join('')
+    $('nList').innerHTML = (shown.slice(0, lim).map(a => `<div class="arow" data-k="${esc(a.key)}"><span style="color:${col[a.level]}">●</span><span class="nm"><span>${esc(a.title)}</span>${a.b ? `<small class="bc">${esc(a.b)}</small>` : ''}<small class="mute">${esc(a.detail)}</small></span>${ack.has(a.key) ? '' : '<button type="button" class="abtn" data-n="ack">✓ دیدم</button>'}</div>`).join('')
         || '<p class="mute" style="font-size:13px">اعلان فعالی نیست.</p>') +
       (shown.length > lim ? `<button type="button" class="abtn" data-n="more" style="width:100%;margin-top:6px">نمایش بیشتر (${shown.length - lim})</button>` : '') +
       (hid ? `<button type="button" class="abtn" data-n="all" style="margin-top:6px">${showAck ? 'پنهان‌کردن دیده‌شده‌ها' : 'نمایش دیده‌شده‌ها (' + hid + ')'}</button>` : '');
