@@ -265,9 +265,10 @@
     el.innerHTML = BI.n ? `موجودی شعبه: ${BI.n} بارکد · آخرین ورود: ${esc(new Date(BI.at).toLocaleDateString('fa-IR'))}` +
         (days >= 2 ? ` <b style="color:#f0a030">(${days} روز پیش؛ قبل از هر بار، موجودی را تازه کنید)</b>` : '')
       : '<b style="color:#f0a030">موجودی شعبه وارد نشده؛ تصمیم فروشگاه/انبار فعال نیست و همه‌چیز به انبار می‌رود.</b>';
+    const sa = read(LSS.at + email, ''); if (sa && BI.n) el.innerHTML += ' · آخرین ثبت فروش: ' + esc(new Date(sa).toLocaleDateString('fa-IR'));
     const n = Object.keys(ovr).length;
     $('brOvr').innerHTML = n ? `ترجیح‌های ذخیره‌شده‌ی شما: ${n} مدل <button type="button" class="abtn" data-a="clrovr">پاک کردن</button>` : '';
-    $('brImp').hidden = !isManager(); $('brGhost').hidden = !isManager();
+    $('brImp').hidden = !isManager(); $('brGhost').hidden = !isManager(); $('brSales').hidden = !isManager();
   }
   // موجودی روی فروشگاه = «مانده»ی فایل شعبه − آنچه در انبارِ اپ ثبت است (+ آنچه همین الان به فروشگاه رفته)
   const floorOf = (b, adj = 0) => {
@@ -452,8 +453,8 @@
     <label class="aut" style="margin-top:8px"><span>ظرفیت تقریبی هر قفسه (۰ = بدون محدودیت):</span><input type="number" id="autoCap" min="0" style="width:72px;margin:0;padding:6px;font-size:15px"></label>
     <input type="file" id="autoXlIn" accept=".xlsx,.xls,.csv" hidden>
     <div id="brStat" class="mute" style="font-size:13px;margin-top:10px"></div>
-    <div class="btnrow" style="margin-top:6px"><button class="gobtn alt" id="brImp" type="button" hidden>ورود موجودی کل شعبه (مدیر)</button><button class="gobtn alt" id="brGhost" type="button" hidden>مغایرت موجودی با آدرس‌های انبار (مدیر)</button></div>
-    <input type="file" id="brIn" accept=".xlsx,.xls,.csv" hidden>
+    <div class="btnrow" style="margin-top:6px"><button class="gobtn alt" id="brImp" type="button" hidden>ورود موجودی کل شعبه (مدیر)</button><button class="gobtn alt" id="brGhost" type="button" hidden>مغایرت موجودی با آدرس‌های انبار (مدیر)</button><button class="gobtn alt" id="brSales" type="button" hidden>ثبت فروش (مدیر)</button></div>
+    <input type="file" id="brIn" accept=".xlsx,.xls,.csv" hidden><input type="file" id="brSalesIn" accept=".xlsx,.xls,.csv" hidden>
     <label class="aut" style="margin-top:8px"><span>حداقل موجودی هر سایز روی فروشگاه:</span><input type="number" id="autoPar" min="0" style="width:72px;margin:0;padding:6px;font-size:15px"></label>
     <label class="aut" style="margin-top:8px"><span>فایل شارژ در موجودی شعبه:</span><select id="autoCnt"><option value="auto">تشخیص خودکار</option><option value="1">قبلاً حساب شده</option><option value="0">حساب نشده</option></select></label>
     <div id="brOvr" class="mute" style="font-size:12px;margin-top:6px"></div>
@@ -664,6 +665,59 @@
   };
   const _setMode = setMode;
   setMode = function (m) { _setMode(m); sync(); };
+
+  // ---------- ثبت فروش: کم‌کردن فروش از موجودی شعبه و پیدا کردن آنچه از انبار حذف نشده ----------
+  const LSS = { at: 'anbar_sales_at_', sig: 'anbar_sales_sig_' };
+  async function importSales(f) {
+    const el = $('autoInfo');
+    if (!isManager()) { el.textContent = 'فقط مدیر می‌تواند فروش را ثبت کند.'; return; }
+    if (!BI.n) { el.textContent = 'اول موجودی کل شعبه را وارد کنید.'; return; }
+    el.textContent = 'در حال خواندن فایل فروش...';
+    try {
+      const rows = await readRows(f); let hi = -1, cq = -1;
+      for (let i = 0; i < Math.min(rows.length, 15); i++) {
+        const q = rows[i].map(cell).findIndex(x => /تعداد|qty|quantity|count|فروش/i.test(x));
+        if (q > -1) { hi = i; cq = q; break; }
+      }
+      const data = rows.slice(hi + 1).filter(r => r.some(c => String(c).trim() !== '')), sample = data.slice(0, 300);
+      const width = Math.max(0, ...data.slice(0, 50).map(r => r.length));
+      let cb = -1, best = 0;
+      for (let j = 0; j < width; j++) { const n = sample.filter(r => /^\d{11,14}$/.test(digits(cell(r[j] ?? '')))).length; if (n > best) { best = n; cb = j; } }
+      if (cb < 0) { el.textContent = 'ستون بارکد ۱۲ تا ۱۴ رقمی در فایل فروش پیدا نشد.'; return; }
+      const agg = new Map();
+      data.forEach(r => {
+        const b = fixCode(digits(cell(r[cb] ?? '')), ''); if (!b) return;
+        const q = cq > -1 ? (parseInt(digits(cell(r[cq] ?? ''))) || 0) : 1; if (!q) return;   // تعداد منفی = مرجوعی
+        agg.set(b, (agg.get(b) || 0) + q);
+      });
+      if (!agg.size) { el.textContent = 'ردیف فروش معتبری پیدا نشد.'; return; }
+      const byNz = new Map(); BI.bar.forEach((r, k) => byNz.set(nz(k), r));
+      const upd = new Map(), unknown = [], over = []; let sumQ = 0;
+      agg.forEach((q, b) => { const r = BI.bar.get(b) || byNz.get(nz(b)); if (!r) { unknown.push(b); return; }
+        const u = upd.get(r.barcode) || { r, q: 0 }; u.q += q; upd.set(r.barcode, u); });
+      upd.forEach(u => { sumQ += u.q; if (u.q > u.r.total_qty) over.push(u.r.barcode); });
+      if (!upd.size) { el.textContent = 'هیچ‌کدام از بارکدهای فایل در موجودی شعبه نبود (' + unknown.length + ' بارکد).'; return; }
+      const sig = [f.name, f.size, agg.size, sumQ].join('|'), sigs = json(LSS.sig + email);
+      if (sigs.includes(sig) && !confirm('این فایل فروش قبلاً ثبت شده است. دوباره ثبت شود؟ (فروش دوبار کم می‌شود)')) { el.textContent = ''; return; }
+      if (!confirm(`${sumQ} عدد فروش برای ${upd.size} بارکد از موجودی شعبه کم شود؟` + (unknown.length ? `\n(${unknown.length} بارکد در موجودی شعبه نیست و نادیده گرفته می‌شود)` : ''))) { el.textContent = ''; return; }
+      const out = [...upd.values()].map(({ r, q }) => ({ barcode: r.barcode, article: r.article, color: r.color, size: r.size, gender: r.gender, subgroup: r.subgroup, year: r.year, quarter: r.quarter,
+        total_qty: Math.max(0, r.total_qty - q), sold_qty: Math.max(0, (r.sold_qty || 0) + q) }));
+      let soldCol = true;
+      for (let i = 0; i < out.length; i += 500) {
+        const chunk = out.slice(i, i + 500), up = c => db.from('branch_items').upsert(c, { onConflict: 'branch_id,barcode' });
+        let r = await up(chunk);
+        if (r.error && /sold_qty/.test(r.error.message)) { soldCol = false; r = await up(chunk.map(({ sold_qty, ...o }) => o)); }
+        if (r.error) throw r.error;
+      }
+      write(LSS.sig + email, JSON.stringify([...sigs, sig].slice(-30))); write(LSS.at + email, new Date().toISOString());
+      await loadBI(true); baseT = 0; try { await loadBase(); } catch (_) {}
+      const gl = ghostList(); render();
+      el.textContent = `${sumQ} عدد فروش برای ${upd.size} بارکد ثبت شد. ${soldCol ? '' : 'ستون sold_qty در دیتابیس نیست؛ فروش تخمینی ثبت نشد. '}${unknown.length ? unknown.length + ' بارکد در موجودی شعبه نبود (نمونه: ' + unknown.slice(0, 4).join('، ') + '). ' : ''}${over.length ? over.length + ' بارکد بیشتر از موجودی ثبت‌شده فروش رفته بود (صفر شد). ' : ''}${gl.length ? gl.length + ' بارکد هنوز در انبار آدرس دارد که نباید.' : 'آدرس‌های انبار با موجودی می‌خواند.'}`;
+      openGhosts(true);
+    } catch (e) { el.textContent = 'ثبت فروش انجام نشد: ' + e.message; }
+  }
+  $('brSales').onclick = () => $('brSalesIn').click();
+  $('brSalesIn').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importSales(f); };
 
   // ---------- مغایرت موجودی شعبه با آدرس‌های انبار ----------
   // zero = در موجودی شعبه صفر (یا نیست) ولی هنوز آدرس دارد؛ less = تعدادِ ثبت‌شده در انبار از موجودی کل شعبه بیشتر است (اضافه‌ی انبار)
