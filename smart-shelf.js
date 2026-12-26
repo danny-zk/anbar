@@ -253,7 +253,7 @@
         }
         const ns = await db.from('not_show').select('article');
         NS.clear(); (ns.data || []).forEach(r => NS.add(r.article));
-        BI.bar = bar; BI.art = art; BI.n = bar.size; BI.at = at;
+        applyAdds(bar, art, at); BI.bar = bar; BI.art = art; BI.n = bar.size; BI.at = at;
       } catch (e) { console.warn('[smart-shelf] branch_items:', e.message); }
       finally { BI.loaded = true; loadingBI = null; cache.clear(); showBr(); }
     })();
@@ -414,6 +414,10 @@
       const fq = new Map(list.map(([b, o]) => [b, o.q])), cmode = $('autoCnt').value;
       let counted = cmode === '1';
       if (cmode === 'auto' && useBI) counted = list.filter(([b, o]) => (BI.bar.get(b) || {}).total_qty >= o.q).length >= list.length * 0.7;
+      const csig = ['c', f.name, f.size, list.length, list.reduce((a, x) => a + x[1].q, 0)].join('|'), csigs = json(LSC.csig + email);
+      if (useBI && csigs.includes(csig) && !confirm('این فایل شارژ قبلاً وارد شده است. دوباره وارد شود؟')) { info.textContent = ''; return; }
+      write(LSC.csig + email, JSON.stringify([...csigs, csig].slice(-30)));
+      const nSold = exportSold(true); if (nSold) write(LSC.sold + email, '{}');   // فروخته‌شده‌هایی که در انبار موجودند (قبل از ثبت همین شارژ)
       if (useBI) list.forEach(([b]) => { const A = b.slice(0, 8); if (!(A in pre)) pre[A] = modelOnFloor(A, counted ? (x => fq.get(x) || 0) : 0); });   // وضعیت قبل از همین فایل
       list.forEach(([b, o]) => {
         if (!useBI) { enqueue(b, o.q, o.sp); toWh += o.q; return; }
@@ -422,11 +426,12 @@
         if (d.wh) { enqueue(b, d.wh, o.sp || d.sp, d.why, d.warn); toWh += d.wh; }
       });
       pull = useBI ? buildPull(touched) : [];
+      if (useBI && !counted) { addAdds(list); await loadBI(true); }   // شارژِ حساب‌نشده به موجودی شعبه اضافه می‌شود تا بعداً مغایرت غلط نسازد
       if (toFl) openState.set('__shop', true);
       if (pull.length) openState.set('__pull', true);
       savePend(); render();
       const total = list.reduce((a, x) => a + x[1].q, 0), un = pend.filter(p => !p.shelf).length, nsp = pend.filter(p => p.sp).length;
-      info.textContent = `${list.length} کالا (${total} عدد) خوانده شد؛ ${useBI && counted ? '(موجودی شعبه این فایل را از قبل شامل بود) ' : ''}${useBI ? 'به فروشگاه ' + toFl + ' عدد، به انبار ' + toWh + ' عدد. ' : 'موجودی شعبه وارد نشده؛ همه به انبار. '}${pull.length ? pull.length + ' سایز ناقص روی فروشگاه (از انبار بیاورید). ' : ''}${nsp ? nsp + ' کالای ' + SP_FA + ' (قفسه‌ی ویژه). ' : ''}${un ? un + ' مورد بدون قفسه است. ' : ''}${fixed ? 'صفر اول ' + fixed + ' بارکد برگردانده شد. ' : ''}${bad ? bad + ' ردیف بدون بارکد معتبر نادیده گرفته شد. ' : ''}هنوز چیزی در انبار ثبت نشده.`;
+      info.textContent = `${list.length} کالا (${total} عدد) خوانده شد؛ ${useBI && counted ? '(موجودی شعبه این فایل را از قبل شامل بود) ' : ''}${nSold ? 'خروجی «فروخته‌شده‌ها و موجود در انبار» (' + nSold + ' ردیف) دانلود شد. ' : ''}${useBI ? 'به فروشگاه ' + toFl + ' عدد، به انبار ' + toWh + ' عدد. ' : 'موجودی شعبه وارد نشده؛ همه به انبار. '}${pull.length ? pull.length + ' سایز ناقص روی فروشگاه (از انبار بیاورید). ' : ''}${nsp ? nsp + ' کالای ' + SP_FA + ' (قفسه‌ی ویژه). ' : ''}${un ? un + ' مورد بدون قفسه است. ' : ''}${fixed ? 'صفر اول ' + fixed + ' بارکد برگردانده شد. ' : ''}${bad ? bad + ' ردیف بدون بارکد معتبر نادیده گرفته شد. ' : ''}هنوز چیزی در انبار ثبت نشده.`;
     } catch (e) { info.textContent = t('impFail') + e.message; }
   }
 
@@ -453,7 +458,7 @@
     <label class="aut" style="margin-top:8px"><span>ظرفیت تقریبی هر قفسه (۰ = بدون محدودیت):</span><input type="number" id="autoCap" min="0" style="width:72px;margin:0;padding:6px;font-size:15px"></label>
     <input type="file" id="autoXlIn" accept=".xlsx,.xls,.csv" hidden>
     <div id="brStat" class="mute" style="font-size:13px;margin-top:10px"></div>
-    <div class="btnrow" style="margin-top:6px"><button class="gobtn alt" id="brImp" type="button" hidden>ورود موجودی کل شعبه (مدیر)</button><button class="gobtn alt" id="brGhost" type="button" hidden>مغایرت موجودی با آدرس‌های انبار (مدیر)</button><button class="gobtn alt" id="brSales" type="button" hidden>ثبت فروش (مدیر)</button></div>
+    <div class="btnrow" style="margin-top:6px"><button class="gobtn alt" id="brImp" type="button" hidden>ورود موجودی کل شعبه (مدیر)</button><button class="gobtn alt" id="brGhost" type="button" hidden>مغایرت موجودی با آدرس‌های انبار (مدیر)</button><button class="gobtn alt" id="brSales" type="button" hidden>ثبت فروش (مدیر)</button><button class="gobtn alt" id="brSold" type="button">خروجی فروخته‌شده‌ها (موجود در انبار)</button></div>
     <input type="file" id="brIn" accept=".xlsx,.xls,.csv" hidden><input type="file" id="brSalesIn" accept=".xlsx,.xls,.csv" hidden>
     <label class="aut" style="margin-top:8px"><span>حداقل موجودی هر سایز روی فروشگاه:</span><input type="number" id="autoPar" min="0" style="width:72px;margin:0;padding:6px;font-size:15px"></label>
     <label class="aut" style="margin-top:8px"><span>فایل شارژ در موجودی شعبه:</span><select id="autoCnt"><option value="auto">تشخیص خودکار</option><option value="1">قبلاً حساب شده</option><option value="0">حساب نشده</option></select></label>
@@ -666,6 +671,45 @@
   const _setMode = setMode;
   setMode = function (m) { _setMode(m); sync(); };
 
+  // ---------- شارژهای بعد از آخرین فایل موجودی + خروجی «فروخته‌شده‌ها که در انبار موجودند» ----------
+  const LSC = { add: 'anbar_cadd_', sold: 'anbar_soldsince_', csig: 'anbar_csig_' };
+  const jobj = k => { try { return JSON.parse(read(k, 'null')); } catch (e) { return null; } };
+  function virtualRow(b) {
+    const p = String(nameOf(b) || '').split('-').map(x => x.trim()), n = p.length, ok = n >= 5;
+    return { barcode: b, article: b.slice(0, 8), color: ok ? p[n - 2] : '', size: ok ? p[n - 1] : '', gender: ok ? p[n - 4] : '', subgroup: '', year: '', quarter: '', total_qty: 0, sold_qty: 0 };
+  }
+  // شارژهایی که بعد از آخرین فایل موجودی شعبه وارد شده‌اند، در حافظه به موجودی اضافه می‌شوند تا موجودی کم‌شمار نباشد
+  function applyAdds(bar, art, at) {
+    const a = jobj(LSC.add + email); if (!a || !a.m) return;
+    if (a.at !== at) { write(LSC.add + email, 'null'); return; }   // فایل موجودی تازه‌تری وارد شده و شارژها در آن حساب شده‌اند
+    Object.entries(a.m).forEach(([b, q]) => {
+      let r = bar.get(b);
+      if (!r) { r = virtualRow(b); bar.set(b, r); if (!art.has(r.article)) art.set(r.article, []); art.get(r.article).push(r); }
+      r.total_qty += q;
+    });
+  }
+  function addAdds(list) {
+    let a = jobj(LSC.add + email); if (!a || a.at !== BI.at) a = { at: BI.at, m: {} };
+    list.forEach(([b, o]) => { const k = (BI.bar.get(b) || {}).barcode || b; a.m[k] = (a.m[k] || 0) + o.q; });
+    write(LSC.add + email, JSON.stringify(a));
+  }
+  function exportSold(silent) {
+    const s = jobj(LSC.sold + email) || {};
+    if (!base) { if (!silent) msg('err', 'موجودی انبار هنوز بارگذاری نشده است.'); return 0; }
+    const rows = Object.entries(s).filter(([b, q]) => q > 0 && ((base.bar || {})[b] || 0) > 0).map(([b, q]) => {
+      const r = BI.bar.get(b) || {}, at = (base.at || {})[b] || {};
+      return { b, _s: Object.keys(at)[0] || '', 'قفسه‌ها': Object.entries(at).map(([sh, n]) => sh + '×' + n).join('، '), 'بارکد': b, 'نام کالا': nameOf(b), 'سایز': r.size || '', 'رنگ': r.color || '',
+        'فروش از آخرین شارژ': q, 'موجودی انبار': base.bar[b], 'روی فروشگاه (تخمین)': floorOf(b) };
+    }).sort((x, y) => ord(x._s) - ord(y._s) || x.b.localeCompare(y.b)).map(({ b, _s, ...o }) => o);
+    if (!rows.length) { if (!silent) msg('err', 'فروش ثبت‌شده‌ای که هنوز در انبار موجود باشد نیست.'); return 0; }
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'فروخته‌شده و موجود در انبار');
+    wb.Workbook = { Views: [{ RTL: true }] };
+    XLSX.writeFile(wb, 'sold-in-stock-' + new Date().toISOString().slice(0, 10) + '.xlsx');
+    if (!silent) msg('ok', rows.length + ' ردیف در خروجی اکسل');
+    return rows.length;
+  }
+
   // ---------- ثبت فروش: کم‌کردن فروش از موجودی شعبه و پیدا کردن آنچه از انبار حذف نشده ----------
   const LSS = { at: 'anbar_sales_at_', sig: 'anbar_sales_sig_' };
   async function importSales(f) {
@@ -695,7 +739,7 @@
       const upd = new Map(), unknown = [], over = []; let sumQ = 0;
       agg.forEach((q, b) => { const r = BI.bar.get(b) || byNz.get(nz(b)); if (!r) { unknown.push(b); return; }
         const u = upd.get(r.barcode) || { r, q: 0 }; u.q += q; upd.set(r.barcode, u); });
-      upd.forEach(u => { sumQ += u.q; if (u.q > u.r.total_qty) over.push(u.r.barcode); });
+      const cap = new Map(); upd.forEach(u => { sumQ += u.q; if (u.q > u.r.total_qty) over.push(u.r.barcode); if (u.q > 0) cap.set(nz(u.r.barcode), u.q); });
       if (!upd.size) { el.textContent = 'هیچ‌کدام از بارکدهای فایل در موجودی شعبه نبود (' + unknown.length + ' بارکد).'; return; }
       const sig = [f.name, f.size, agg.size, sumQ].join('|'), sigs = json(LSS.sig + email);
       if (sigs.includes(sig) && !confirm('این فایل فروش قبلاً ثبت شده است. دوباره ثبت شود؟ (فروش دوبار کم می‌شود)')) { el.textContent = ''; return; }
@@ -710,13 +754,16 @@
         if (r.error) throw r.error;
       }
       write(LSS.sig + email, JSON.stringify([...sigs, sig].slice(-30))); write(LSS.at + email, new Date().toISOString());
+      const soldAcc = jobj(LSC.sold + email) || {}; upd.forEach(u => { const k = u.r.barcode; soldAcc[k] = (soldAcc[k] || 0) + u.q; if (soldAcc[k] <= 0) delete soldAcc[k]; }); write(LSC.sold + email, JSON.stringify(soldAcc));
+      const ad = jobj(LSC.add + email); if (ad && ad.m) { upd.forEach(u => { delete ad.m[u.r.barcode]; }); write(LSC.add + email, JSON.stringify(ad)); }   // شارژِ این بارکدها حالا در دیتابیس است
       await loadBI(true); baseT = 0; try { await loadBase(); } catch (_) {}
-      const gl = ghostList(); render();
+      const gl = ghostList().filter(g => cap.has(nz(g.b))); render();
       el.textContent = `${sumQ} عدد فروش برای ${upd.size} بارکد ثبت شد. ${soldCol ? '' : 'ستون sold_qty در دیتابیس نیست؛ فروش تخمینی ثبت نشد. '}${unknown.length ? unknown.length + ' بارکد در موجودی شعبه نبود (نمونه: ' + unknown.slice(0, 4).join('، ') + '). ' : ''}${over.length ? over.length + ' بارکد بیشتر از موجودی ثبت‌شده فروش رفته بود (صفر شد). ' : ''}${gl.length ? gl.length + ' بارکد هنوز در انبار آدرس دارد که نباید.' : 'آدرس‌های انبار با موجودی می‌خواند.'}`;
-      openGhosts(true);
+      openGhosts(true, cap);
     } catch (e) { el.textContent = 'ثبت فروش انجام نشد: ' + e.message; }
   }
   $('brSales').onclick = () => $('brSalesIn').click();
+  $('brSold').onclick = () => exportSold(false);
   $('brSalesIn').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importSales(f); };
 
   // ---------- مغایرت موجودی شعبه با آدرس‌های انبار ----------
@@ -739,19 +786,21 @@
   panel.insertAdjacentElement('beforebegin', ghostPanel);
   let ghosts = [];
   const ghostOn = () => ghosts.slice(0, 200).forEach(g => { g.on = true; });
-  async function openGhosts(auto) {
+  let ghostCap = null;   // وقتی از «ثبت فروش» باز شود: فقط بارکدهای همان فایل و حداکثر به اندازه‌ی فروش
+  const applyCap = () => { if (ghostCap) ghosts = ghosts.filter(g => ghostCap.has(nz(g.b))).map(g => { g.del = Math.min(g.del, ghostCap.get(nz(g.b))); return g; }); };
+  async function openGhosts(auto, cap) {
     if (!isManager()) { if (!auto) msg('err', 'فقط مدیر می‌تواند این بخش را ببیند.'); return; }
     baseT = 0; try { await loadBase(); } catch (e) { return msg('err', t('errPre') + e.message); }
-    ghosts = ghostList(); ghostOn();
+    ghostCap = cap || null; ghosts = ghostList(); applyCap(); if (ghostCap) ghostOn();
     if (!ghosts.length) { ghostPanel.hidden = true; if (!auto) msg('ok', 'مغایرتی بین موجودی شعبه و آدرس‌های انبار نیست.'); return; }
     drawGhosts(); ghostPanel.hidden = panel.hidden; if (!ghostPanel.hidden) ghostPanel.scrollIntoView({ behavior: 'smooth' });
   }
   function drawGhosts() {
     const tot = ghosts.reduce((a, g) => a + g.del, 0), picked = ghosts.filter(g => g.on), pn = picked.reduce((a, g) => a + g.del, 0);
     ghostPanel.innerHTML = `<h2>مغایرت با موجودی شعبه: ${ghosts.length} بارکد (${tot} عدد اضافه در انبار)</h2>
-      <p class="mute" style="font-size:12px">«صفرشده»: در موجودی شعبه نیست ولی در انبار آدرس دارد (همه حذف می‌شود). «اضافه»: انبار از کل موجودی شعبه بیشتر ثبت دارد (فقط مقدار اضافه حذف می‌شود، از قدیمی‌ترین ثبت‌ها). قبل از حذف، لیست را بررسی کنید.${ghosts.length > 200 ? ' ۲۰۰ مورد اول نمایش داده می‌شود؛ بعد از حذف دوباره بررسی کنید.' : ''}</p>
+      <p class="mute" style="font-size:12px">«صفرشده»: در موجودی شعبه نیست ولی در انبار آدرس دارد (همه حذف می‌شود). «اضافه»: انبار از کل موجودی شعبه بیشتر ثبت دارد (فقط مقدار اضافه حذف می‌شود، از قدیمی‌ترین ثبت‌ها). قبل از حذف، لیست را بررسی کنید.${ghostCap ? ' فقط آیتم‌های همین فایل فروش آمده و مقدار حذف از تعداد فروش بیشتر نیست.' : ' تیک‌ها به‌صورت پیش‌فرض خاموش‌اند.'}${ghosts.length > 200 ? ' ۲۰۰ مورد اول نمایش داده می‌شود؛ بعد از حذف دوباره بررسی کنید.' : ''}</p>
       <div class="btnrow"><button type="button" class="gobtn danger" data-g="del" ${picked.length ? '' : 'disabled'}>حذف ${picked.length} بارکد (${pn} عدد)</button><button type="button" class="gobtn alt" data-g="all">انتخاب همه / هیچ</button><button type="button" class="gobtn alt" data-g="close">بستن</button></div>` +
-      ghosts.slice(0, 200).map((g, i) => `<label class="arow"><input type="checkbox" data-i="${i}" ${g.on ? 'checked' : ''} style="width:20px;height:20px;margin:0;padding:0;flex:none">${nmh(g.b)}<small class="mute">${esc(g.shelves)} — ${g.kind === 'zero' ? 'صفرشده' : 'انبار ' + g.n + ' · شعبه ' + g.total}</small><b>−${g.del}</b></label>`).join('');
+      ghosts.slice(0, 200).map((g, i) => `<label class="arow"><input type="checkbox" data-i="${i}" ${g.on ? 'checked' : ''} style="width:20px;height:20px;margin:0;padding:0;flex:none">${nmh(g.b)}<small class="mute">${esc(g.shelves)} — ${g.kind === 'zero' && g.del >= g.n ? 'صفرشده' : 'انبار ' + g.n + ' · شعبه ' + g.total}</small><b>−${g.del}</b></label>`).join('');
   }
   ghostPanel.addEventListener('change', e => { const c = e.target.closest('input[data-i]'); if (!c) return; ghosts[+c.dataset.i].on = c.checked; drawGhosts(); });
   ghostPanel.addEventListener('click', async e => {
@@ -764,12 +813,12 @@
     if (sel.length > Object.keys(base.bar).length * 0.3 && !confirm('تعداد زیادی از انبار حذف می‌شود. مطمئنید فایل موجودی شعبه کامل بود؟')) return;
     b.disabled = true; let done = 0; const backup = [], keep = r => backup.push({ barcode: r.barcode, shelf: r.shelf });
     try {
-      const zero = sel.filter(g => g.kind === 'zero');
+      const full0 = g => g.kind === 'zero' && g.del >= g.n, zero = sel.filter(full0);
       for (let i = 0; i < zero.length; i += 40) {
         const { data, error } = await db.from('units').delete().in('barcode', zero.slice(i, i + 40).map(g => g.b)).eq('status', 'in_stock').select('barcode,shelf');
         if (error) throw error; (data || []).forEach(keep); done += (data || []).length;
       }
-      for (const g of sel.filter(g => g.kind === 'less')) {
+      for (const g of sel.filter(g => !full0(g))) {
         const q = await db.from('units').select('id').eq('barcode', g.b).eq('status', 'in_stock').order('created_at').limit(g.del);
         if (q.error) throw q.error; const ids = (q.data || []).map(r => r.id); if (!ids.length) continue;
         const d = await db.from('units').delete().in('id', ids).select('barcode,shelf');
@@ -780,7 +829,7 @@
     if (typeof pushUndo === 'function') pushUndo(`حذف ${done} واحد مغایر با موجودی شعبه`, async () => { for (let i = 0; i < backup.length; i += 500) { const r = await db.from('units').insert(backup.slice(i, i + 500)); if (r.error) throw r.error; } });
     msg('ok', t('delDone', { n: done })); loadRecent(); if (mode === 'shelves') loadShelves();
     baseT = 0; try { await loadBase(); } catch (_) {}
-    ghosts = ghostList(); ghostOn();
+    ghosts = ghostList(); applyCap(); if (ghostCap) ghostOn();
     if (ghosts.length) drawGhosts(); else ghostPanel.hidden = true;
     render();
   });
